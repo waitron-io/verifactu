@@ -14,11 +14,12 @@ import {
   SOAP_ENDPOINTS,
   SOAP_ENDPOINTS_SELLO,
 } from "../dist/index.js";
+import { hasValidNifControl } from "../dist/nif.js";
 
 const MIXED_REGIME_EXCLUSIONS = new Set(["03", "05", "06", "08", "09"]);
 
-function required(name) {
-  const value = process.env[name];
+function required(name, env = process.env) {
+  const value = env[name];
   if (!value) throw new Error(`Set ${name} before running the AEAT preproduction check`);
   return value;
 }
@@ -1645,6 +1646,7 @@ const FULL_INVOICE = {
   lines: WHOLE_INVOICE,
 };
 const RENAMED_CUSTOMER = "Renamed Customer SL";
+const SECOND_CUSTOMER = "Second Customer SL";
 
 function creditToZero(type, names) {
   return {
@@ -1789,7 +1791,7 @@ export function buildFullInvoiceChangesProbeRecords(options, stages, now, chain 
     `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-FIC-${FULL_INVOICE_CHANGE_SERIES[FULL_INVOICE_CHANGE_STAGES[stage].type]}/`)}-${FULL_INVOICE_CHANGE_SERIAL_ENDS.get(stage)}`;
   const customers = {
     renamed: { NombreRazon: RENAMED_CUSTOMER, NIF: options.recipientNif },
-    B: { NombreRazon: options.otherRecipientName, NIF: options.otherRecipientNif },
+    B: { NombreRazon: SECOND_CUSTOMER, NIF: options.otherRecipientNif },
   };
   for (const stage of stages) {
     const spec = FULL_INVOICE_CHANGE_STAGES[stage];
@@ -1842,6 +1844,20 @@ export function fullInvoiceChangesPassed(evidence, part) {
   );
 }
 
+export function fullInvoiceChangesCustomerB(env, part) {
+  const namesCustomerB = fullInvoiceChangesCases(part)
+    .flat(2)
+    .some((stage) => FULL_INVOICE_CHANGE_STAGES[stage].customer === "B");
+  if (!namesCustomerB) return {};
+  const otherRecipientNif = required("AEAT_TEST_SECOND_CUSTOMER_NIF", env);
+  if (!hasValidNifControl(otherRecipientNif)) {
+    throw new Error(
+      "AEAT_TEST_SECOND_CUSTOMER_NIF is not a well-formed Spanish tax number (its form or control character is wrong); nothing was sent: set it to customer B's NIF, or run part-a",
+    );
+  }
+  return { otherRecipientNif };
+}
+
 export async function submitFullInvoiceChangesProbe(client, cabecera, options, hooks) {
   const cases = fullInvoiceChangesCases(options.part);
   const customers = new Set(
@@ -1849,7 +1865,7 @@ export async function submitFullInvoiceChangesProbe(client, cabecera, options, h
   );
   if (customers.has("B") && customerBIsTaken(options)) {
     throw new Error(
-      "Customer B, the producer's tax number (AEAT_TEST_SYSTEM_NIF), is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give the producer secret a tax number of its own, or run part-a",
+      "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a",
     );
   }
   if (customers.has("renamed") && sameName(options.recipientName, RENAMED_CUSTOMER)) {
@@ -4161,20 +4177,16 @@ async function main() {
 
   if (mode === "full-invoice-changes") {
     process.stdout.write(
-      `AEAT full-invoice-changes expectation: every record Correcto${fullInvoicePart === "part-a" ? ", part A's cases alone" : ""}. Each case is its own installation and chain, one record per request, all dated today; each case begins with a full invoice (F1) of 34.10 to customer A, 22.00 at 10% and 12.10 at 21%, and every corrective names a customer and none is an R5. Part A cancels or splits an invoice: (A1) an R4 "I" to zero, customer A as sent; (A2) the same as an R1 "I"; (A3) an R1 "I" of one dish, -11.00, then an R4 "I" of the rest, -23.10, both naming the invoice; (A4) an R1 "S" restating it one dish lower, to 23.10, then an R4 "I" of -23.10 naming the R1 "S". Part B changes the customer: (B1) an R4 "S" with the same figures, rectified 30.00 + 4.10, customer A's tax number under another name; (B2) the same with customer A as sent; (B3) an R1 "S" one dish lower under another name; (B4) an R1 "S" one dish lower, then an R4 "S" naming it with its figures, rectified 20.00 + 3.10, under another name; (B5) an R4 "I" to zero, then a full invoice to customer B carrying FechaOperacion yesterday. Exit 0 only when every record sent is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for a record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. If a record is answered otherwise, nothing more in its case is sent, and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. A run of all cases refuses before sending anything if customer B (the producer's tax number) is the issuer's or customer A's, or if customer A is already named as B1, B3 and B4 rename it. Test service only; results do not establish production behaviour.\n`,
+      `AEAT full-invoice-changes expectation: every record Correcto${fullInvoicePart === "part-a" ? ", part A's cases alone" : ""}. Each case is its own installation and chain, one record per request, all dated today; each case begins with a full invoice (F1) of 34.10 to customer A, 22.00 at 10% and 12.10 at 21%, and every corrective names a customer and none is an R5. Part A cancels or splits an invoice: (A1) an R4 "I" to zero, customer A as sent; (A2) the same as an R1 "I"; (A3) an R1 "I" of one dish, -11.00, then an R4 "I" of the rest, -23.10, both naming the invoice; (A4) an R1 "S" restating it one dish lower, to 23.10, then an R4 "I" of -23.10 naming the R1 "S". Part B changes the customer: (B1) an R4 "S" with the same figures, rectified 30.00 + 4.10, customer A's tax number under another name; (B2) the same with customer A as sent; (B3) an R1 "S" one dish lower under another name; (B4) an R1 "S" one dish lower, then an R4 "S" naming it with its figures, rectified 20.00 + 3.10, under another name; (B5) an R4 "I" to zero, then a full invoice to customer B carrying FechaOperacion yesterday. Exit 0 only when every record sent is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for a record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. If a record is answered otherwise, nothing more in its case is sent, and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. A run of all cases refuses before sending anything if customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library's tax-number check, or is the issuer's or customer A's, or if customer A is already named as B1, B3 and B4 rename it. Test service only; results do not establish production behaviour.\n`,
     );
-    const systemNif = required("AEAT_TEST_SYSTEM_NIF");
-    const systemName = required("AEAT_TEST_SYSTEM_NAME");
     const probeOptions = {
       nif,
       name,
-      systemNif,
-      systemName,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
       recipientNif: recipient.NIF,
       recipientName: recipient.NombreRazon,
-      // Customer B is the software producer: the only second identity the test secrets hold.
-      otherRecipientNif: systemNif,
-      otherRecipientName: systemName,
+      ...fullInvoiceChangesCustomerB(process.env, fullInvoicePart),
       runId,
       part: fullInvoicePart,
     };
@@ -4185,6 +4197,7 @@ async function main() {
       probeOptions.systemName,
       recipient.NIF,
       recipient.NombreRazon,
+      probeOptions.otherRecipientNif,
     ];
     const evidence = await submitFullInvoiceChangesProbe(client, cabecera, probeOptions, {
       rawExchange: () => ({ request: lastRawRequest, reply: lastRawReply }),

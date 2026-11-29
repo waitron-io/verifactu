@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   assertConsultation,
   assertExpandedStoredRecord,
@@ -64,6 +66,7 @@ import {
   computeHuella,
   createClient,
   formatDateTime,
+  parseEnvio,
   serializeEnvio,
   validate,
 } from "../dist/index.js";
@@ -8879,8 +8882,9 @@ function restatementCli(refuseSerialEnd) {
   return modeCli(["restatement-corrections"], refuseSerialEnd);
 }
 
-function modeCli(args, refuseSerialEnd, env = {}) {
+function modeCli(args, refuseSerialEnd, env = {}, capture = "") {
   const source = `
+    import { appendFileSync } from "node:fs";
     import https from "node:https";
     import { syncBuiltinESMExports } from "node:module";
     import { EventEmitter } from "node:events";
@@ -8906,6 +8910,7 @@ function modeCli(args, refuseSerialEnd, env = {}) {
       req.end = async (body) => {
         try {
           fake.setServerNow(new RealDate(clock));
+          if (${JSON.stringify(capture)}) appendFileSync(${JSON.stringify(capture)}, JSON.stringify(body) + "\\n");
           if (${JSON.stringify(refuseSerialEnd)} && body.includes("RegFactuSistemaFacturacion>")) {
             for (const entry of parseEnvio(body).registros) {
               const id = entry.RegistroAlta.IDFactura;
@@ -9037,11 +9042,8 @@ const FIC_STAGES = FIC_CHAINS.flatMap(([, stages]) => stages);
 const FIC_PART_A_STAGES = FIC_CHAINS.filter(([name]) => name.startsWith("A")).flatMap(
   ([, stages]) => stages,
 );
-const ficOptions = {
-  ...decimalOptions,
-  otherRecipientNif: "B99999997",
-  otherRecipientName: "Cliente Dos",
-};
+const FIC_SECOND_CUSTOMER = { AEAT_TEST_SECOND_CUSTOMER_NIF: "00000000T" };
+const ficOptions = { ...decimalOptions, otherRecipientNif: "B99999997" };
 
 function fullInvoiceChangeRecordsAt(now, options = ficOptions) {
   assert.equal(typeof live.buildFullInvoiceChangesProbeRecords, "function");
@@ -9071,7 +9073,7 @@ test("full-invoice-changes builds each case's records with the figures, the rect
   const negate = (lines) => lines.map(([rate, amount, vat]) => [rate, `-${amount}`, `-${vat}`]);
   const customerA = [{ NombreRazon: "Cliente Uno", NIF: "11111111H" }];
   const renamed = [{ NombreRazon: "Renamed Customer SL", NIF: "11111111H" }];
-  const customerB = [{ NombreRazon: "Cliente Dos", NIF: "B99999997" }];
+  const customerB = [{ NombreRazon: "Second Customer SL", NIF: "B99999997" }];
   const invoice = { TipoFactura: "F1", lines: whole, CuotaTotal: "4.10", ImporteTotal: "34.10" };
   const toZero = (type, stage) => ({
     TipoFactura: type,
@@ -9458,7 +9460,7 @@ async function fullInvoiceChangesRefusedBeforeSending(options, message) {
 }
 
 const CUSTOMER_B_REFUSAL =
-  "Customer B, the producer's tax number (AEAT_TEST_SYSTEM_NIF), is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give the producer secret a tax number of its own, or run part-a";
+  "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a";
 const RENAMED_REFUSAL =
   'Customer A (AEAT_TEST_RECIPIENT_NAME) is already named "Renamed Customer SL", the name cases B1, B3 and B4 give it, so their renaming would change nothing; nothing was sent: give customer A another name, or run part-a';
 
@@ -9670,7 +9672,7 @@ for (const [args, refuse, status, stages] of [
   [["full-invoice-changes", "part-a"], "R1/20261021/7654321-A2-2", 1, FIC_PART_A_STAGES],
 ]) {
   test(`full-invoice-changes CLI (${args.join(" ")}) exits ${status} ${refuse ? `when ${refuse} is refused` : "when every record is Correcto"}`, () => {
-    const run = modeCli(args, refuse);
+    const run = modeCli(args, refuse, args[1] === "part-a" ? {} : FIC_SECOND_CUSTOMER);
     assert.equal(run.status, status, run.stderr + run.stdout);
     const lines = run.stdout.trim().split("\n");
     assert.equal(lines.length, 1 + stages.length * 3 + 1, run.stdout);
@@ -9701,6 +9703,7 @@ for (const [args, refuse, status, stages] of [
       "Software &",
       "Systems",
       "Guest",
+      "00000000T",
       "synthetic-password-never-logged",
     ]) {
       assert.equal(run.stdout.includes(identity), false, identity);
@@ -9709,15 +9712,129 @@ for (const [args, refuse, status, stages] of [
   });
 }
 
-test("full-invoice-changes CLI exits 1, sending nothing, when the producer's tax number is the issuer's", () => {
-  const run = modeCli(["full-invoice-changes"], "", { AEAT_TEST_SYSTEM_NIF: "89890001K" });
+const NOT_A_TAX_NUMBER =
+  "AEAT_TEST_SECOND_CUSTOMER_NIF is not a well-formed Spanish tax number (its form or control character is wrong); nothing was sent: set it to customer B's NIF, or run part-a";
+
+function capturedRequests(t) {
+  const folder = mkdtempSync(join(tmpdir(), "fic-requests-"));
+  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  const file = join(folder, "requests.jsonl");
+  return { file, read: () => readFileSync(file, "utf8").trim().split("\n").map(JSON.parse) };
+}
+
+test("full-invoice-changes reads customer B's tax number from its own secret, only when a case names customer B", () => {
+  assert.equal(typeof live.fullInvoiceChangesCustomerB, "function");
+  const env = {
+    AEAT_TEST_SYSTEM_NIF: "B99999997",
+    AEAT_TEST_SYSTEM_NAME: "Software & Systems <B>",
+    ...FIC_SECOND_CUSTOMER,
+  };
+  assert.deepEqual(live.fullInvoiceChangesCustomerB(env, "all"), {
+    otherRecipientNif: "00000000T",
+  });
+  assert.deepEqual(live.fullInvoiceChangesCustomerB({}, "part-a"), {});
+  for (const value of [undefined, ""]) {
+    assert.throws(
+      () =>
+        live.fullInvoiceChangesCustomerB({ ...env, AEAT_TEST_SECOND_CUSTOMER_NIF: value }, "all"),
+      { message: "Set AEAT_TEST_SECOND_CUSTOMER_NIF before running the AEAT preproduction check" },
+    );
+  }
+});
+
+for (const [kind, value] of [
+  ["spaces only", "   "],
+  ["padded before", " 00000000T"],
+  ["padded after", "00000000T "],
+  ["overlong", "000000000T"],
+  ["a wrong control letter", "00000000A"],
+]) {
+  test(`full-invoice-changes refuses customer B's tax number when it is ${kind}`, () => {
+    assert.throws(
+      () => live.fullInvoiceChangesCustomerB({ AEAT_TEST_SECOND_CUSTOMER_NIF: value }, "all"),
+      { message: NOT_A_TAX_NUMBER },
+    );
+    assert.deepEqual(
+      live.fullInvoiceChangesCustomerB({ AEAT_TEST_SECOND_CUSTOMER_NIF: value }, "part-a"),
+      {},
+    );
+  });
+}
+
+test("full-invoice-changes CLI exits 1, sending nothing, without AEAT_TEST_SECOND_CUSTOMER_NIF", () => {
+  const run = modeCli(["full-invoice-changes"], "", { AEAT_TEST_SECOND_CUSTOMER_NIF: "" });
   assert.equal(run.status, 1, run.stderr + run.stdout);
   const lines = run.stdout.trim().split("\n");
   assert.equal(lines.length, 1, run.stdout);
   assert.match(lines[0], /^AEAT full-invoice-changes expectation: /);
-  assert.equal(run.stderr, `AEAT preproduction check failed: ${CUSTOMER_B_REFUSAL}\n`);
-  const partA = modeCli(["full-invoice-changes", "part-a"], "", {
+  assert.equal(
+    run.stderr,
+    "AEAT preproduction check failed: Set AEAT_TEST_SECOND_CUSTOMER_NIF before running the AEAT preproduction check\n",
+  );
+});
+
+test("full-invoice-changes CLI exits 1, sending nothing, when customer B's tax number is spaces", (t) => {
+  const requests = capturedRequests(t);
+  const run = modeCli(
+    ["full-invoice-changes"],
+    "",
+    { AEAT_TEST_SECOND_CUSTOMER_NIF: "   " },
+    requests.file,
+  );
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  const lines = run.stdout.trim().split("\n");
+  assert.equal(lines.length, 1, run.stdout);
+  assert.match(lines[0], /^AEAT full-invoice-changes expectation: /);
+  assert.equal(run.stderr, `AEAT preproduction check failed: ${NOT_A_TAX_NUMBER}\n`);
+  assert.throws(() => readFileSync(requests.file), { code: "ENOENT" });
+});
+
+test("full-invoice-changes CLI sends customer B as B5's customer and the producer as every record's system", (t) => {
+  const requests = capturedRequests(t);
+  const run = modeCli(["full-invoice-changes"], "", FIC_SECOND_CUSTOMER, requests.file);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const altas = requests
+    .read()
+    .filter((body) => body.includes("RegFactuSistemaFacturacion>"))
+    .flatMap((body) => parseEnvio(body).registros.map((entry) => entry.RegistroAlta));
+  assert.equal(altas.length, FIC_STAGES.length);
+  for (const alta of altas) {
+    const serial = alta.IDFactura.NumSerieFactura;
+    assert.equal(alta.SistemaInformatico.NIF, "B99999997", serial);
+    assert.equal(alta.SistemaInformatico.NombreRazon, "Software & Systems <B>", serial);
+  }
+  const reissue = altas.filter((alta) => alta.IDFactura.NumSerieFactura.endsWith("-B5-3"));
+  assert.equal(reissue.length, 1);
+  assert.deepEqual(reissue[0].Destinatarios.IDDestinatario, [
+    { NombreRazon: "Second Customer SL", NIF: "00000000T" },
+  ]);
+});
+
+for (const [name, nif] of [
+  ["the issuer's", "89890001K"],
+  ["customer A's", "11111111H"],
+]) {
+  test(`full-invoice-changes CLI exits 1, sending nothing, when customer B's tax number is ${name}`, () => {
+    const run = modeCli(["full-invoice-changes"], "", {
+      ...FIC_SECOND_CUSTOMER,
+      AEAT_TEST_SECOND_CUSTOMER_NIF: nif,
+    });
+    assert.equal(run.status, 1, run.stderr + run.stdout);
+    const lines = run.stdout.trim().split("\n");
+    assert.equal(lines.length, 1, run.stdout);
+    assert.match(lines[0], /^AEAT full-invoice-changes expectation: /);
+    assert.equal(run.stderr, `AEAT preproduction check failed: ${CUSTOMER_B_REFUSAL}\n`);
+    const partA = modeCli(["full-invoice-changes", "part-a"], "", {
+      AEAT_TEST_SECOND_CUSTOMER_NIF: nif,
+    });
+    assert.equal(partA.status, 0, partA.stderr + partA.stdout);
+  });
+}
+
+test("full-invoice-changes CLI exits 0 when the producer's tax number is the issuer's", () => {
+  const run = modeCli(["full-invoice-changes"], "", {
+    ...FIC_SECOND_CUSTOMER,
     AEAT_TEST_SYSTEM_NIF: "89890001K",
   });
-  assert.equal(partA.status, 0, partA.stderr + partA.stdout);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
 });
