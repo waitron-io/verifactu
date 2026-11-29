@@ -101,6 +101,7 @@ jobs:
           AEAT_TEST_SYSTEM_NAME: ${{ secrets.AEAT_TEST_SYSTEM_NAME }}
           AEAT_TEST_RECIPIENT_NIF: ${{ secrets.AEAT_TEST_RECIPIENT_NIF }}
           AEAT_TEST_RECIPIENT_NAME: ${{ secrets.AEAT_TEST_RECIPIENT_NAME }}
+          AEAT_TEST_SECOND_CUSTOMER_NIF: ${{ secrets.AEAT_TEST_SECOND_CUSTOMER_NIF }}
           AEAT_TEST_EXCLUDED_REGIME: ${{ inputs.excluded_regime || '03' }}
           AEAT_TEST_EXISTING_RUN_ID: ${{ inputs.existing_run_id }}
           AEAT_TEST_EXISTING_ISSUE_DATE: ${{ inputs.existing_issue_date }}
