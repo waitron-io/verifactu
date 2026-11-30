@@ -88,12 +88,14 @@ Create the `aeat-preproduction` GitHub environment and add these environment sec
 | `AEAT_TEST_SECOND_CUSTOMER_NIF` | Spanish NIF of a second customer, customer B in `full-invoice-changes` |
 
 The `full-invoice-changes` mode sends the second customer as customer B in case B5, under the fixed
-name "Second Customer SL". Only a run of all its cases needs `AEAT_TEST_SECOND_CUSTOMER_NIF`, and it
-stops before sending anything if that secret is missing or fails the library's tax-number check (its
-form and control character; AEAT's census is not consulted). A run of all its cases is also refused
-before anything is sent if `AEAT_TEST_SECOND_CUSTOMER_NIF` matches `AEAT_TEST_NIF` or
-`AEAT_TEST_RECIPIENT_NIF`, or if `AEAT_TEST_RECIPIENT_NAME` is already "Renamed Customer SL" (in any
-capitalisation or spacing), the name cases B1, B3 and B4 give customer A.
+name "Second Customer SL", and in case B6 under the fixed name "Other Name Trading SL". Cases B1, B3
+and B4 send customer A's full invoice under `AEAT_TEST_RECIPIENT_NAME` with two neighbouring letters
+swapped, and the printed lines mask that misspelt name as they mask the registered one. Only a run
+of all its cases needs `AEAT_TEST_SECOND_CUSTOMER_NIF`, and it stops before sending anything if that
+secret is missing or fails the library's tax-number check (its form and control character; AEAT's
+census is not consulted). A run of all its cases is also refused before anything is sent if
+`AEAT_TEST_SECOND_CUSTOMER_NIF` matches `AEAT_TEST_NIF` or `AEAT_TEST_RECIPIENT_NIF`, or if
+`AEAT_TEST_RECIPIENT_NAME` has no two neighbouring different letters to swap.
 
 When configuring another repository or environment, set the repository variable
 `AEAT_TEST_CERT_KIND` to `personal` or `sello` (defaults to
