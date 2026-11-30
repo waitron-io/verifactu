@@ -298,6 +298,36 @@ export function liveRunId(env, now) {
     : env.GITHUB_RUN_ID;
 }
 
+let casedCodePoints;
+const codePointsByCharacter = new Map();
+const escapeLiteral = (character) => character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// The flags "iu" fold a literal's case more widely than toLowerCase and toUpperCase
+// (s matches U+017F, k the Kelvin sign) but never a numeric reference's code, so a
+// reference must name every code point the literal matches.
+function codePointsMatching(character) {
+  if (!codePointsByCharacter.has(character)) {
+    if (casedCodePoints === undefined) {
+      casedCodePoints = [];
+      for (let code = 0; code <= 0x10ffff; code++) {
+        if (code >= 0xd800 && code <= 0xdfff) continue;
+        const cased = String.fromCodePoint(code);
+        if (cased.toUpperCase() !== cased || cased.toLowerCase() !== cased) {
+          casedCodePoints.push(code);
+        }
+      }
+    }
+    const pattern = new RegExp(`^${escapeLiteral(character)}$`, "iu");
+    codePointsByCharacter.set(
+      character,
+      [...new Set([character.codePointAt(0), ...casedCodePoints])].filter((code) =>
+        pattern.test(String.fromCodePoint(code)),
+      ),
+    );
+  }
+  return codePointsByCharacter.get(character);
+}
+
 export function outageFlagEvidenceJson(evidence, identities) {
   const named = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
   const whitespace = "(?:\\s|&#0*(?:9|10|13|32|160);|&#x0*(?:9|a|d|20|a0);)+";
@@ -312,9 +342,11 @@ export function outageFlagEvidenceJson(evidence, identities) {
           [...identity]
             .map((character) => {
               if (character === " ") return whitespace;
-              const code = character.codePointAt(0);
-              const literal = character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-              return `(?:${literal}|&#0*${code};|&#x0*${code.toString(16)};${named[character] ? "|" + named[character] : ""})`;
+              const literal = escapeLiteral(character);
+              const references = codePointsMatching(character).map(
+                (code) => `&#0*${code};|&#x0*${code.toString(16)};`,
+              );
+              return `(?:${literal}|${references.join("|")}${named[character] ? "|" + named[character] : ""})`;
             })
             .join(""),
           "giu",
@@ -1647,14 +1679,13 @@ const FULL_INVOICE = {
 };
 const MISSPELT_INVOICE = {
   record:
-    "full invoice of 34.10 to customer A's tax number under a misspelt name, 22.00 at 10% and 12.10 at 21% (F1)",
+    "full invoice to customer A's tax number under a misspelt name, of 34.10, 22.00 at 10% and 12.10 at 21% (F1)",
   type: "F1",
   lines: WHOLE_INVOICE,
   customer: "misspelt",
-  reportedOnly: true,
+  state: null,
 };
 const SECOND_CUSTOMER = "Second Customer SL";
-const OTHER_NAME_FOR_CUSTOMER_B = "Other Name Trading SL";
 
 function creditToZero(type, names) {
   return {
@@ -1666,12 +1697,12 @@ function creditToZero(type, names) {
 }
 
 const CUSTOMER_WORDING = {
-  misspelt: "customer A's tax number still misspelt",
+  misspelt: "customer A's tax number still under the misspelt name",
   registered: "customer A's tax number under its registered name",
 };
 const customerWording = (customer) => CUSTOMER_WORDING[customer] ?? "customer A as sent";
 
-function restatedLessOneDish(names, customer, reportedOnly) {
+function restatedLessOneDish(names, customer, state) {
   return {
     record: `restatement one dish lower, to 23.10, naming the full invoice, rectified 30.00 + 4.10, ${customerWording(customer)} (R1 S)`,
     type: "R1",
@@ -1679,7 +1710,7 @@ function restatedLessOneDish(names, customer, reportedOnly) {
     lines: LESS_ONE_DISH,
     rectified: WHOLE_INVOICE_RECTIFIED,
     customer,
-    reportedOnly,
+    state,
   };
 }
 
@@ -1728,7 +1759,7 @@ const FULL_INVOICE_CHANGE_STAGES = {
   caseB3Invoice: MISSPELT_INVOICE,
   caseB3Restatement: restatedLessOneDish("caseB3Invoice", "registered"),
   caseB4Invoice: MISSPELT_INVOICE,
-  caseB4Restatement: restatedLessOneDish("caseB4Invoice", "misspelt", true),
+  caseB4Restatement: restatedLessOneDish("caseB4Invoice", "misspelt", null),
   caseB4Renaming: {
     record:
       "restatement with the restated figures naming the restatement, rectified 20.00 + 3.10, customer A's tax number under its registered name (R4 S)",
@@ -1747,17 +1778,7 @@ const FULL_INVOICE_CHANGE_STAGES = {
     operation: -1,
     customer: "B",
   },
-  caseB6Invoice: {
-    record: `full invoice of 34.10 to customer B's tax number under another made-up name, ${OTHER_NAME_FOR_CUSTOMER_B} (F1)`,
-    type: "F1",
-    lines: WHOLE_INVOICE,
-    customer: "B under another name",
-    reportedOnly: true,
-  },
 };
-
-const namesCustomerB = (stage) =>
-  ["B", "B under another name"].includes(FULL_INVOICE_CHANGE_STAGES[stage].customer);
 
 const FULL_INVOICE_CHANGE_CASES = [
   ["A1", ["caseA1Invoice", "caseA1Credit"]],
@@ -1769,14 +1790,7 @@ const FULL_INVOICE_CHANGE_CASES = [
   ["B3", ["caseB3Invoice", "caseB3Restatement"]],
   ["B4", ["caseB4Invoice", "caseB4Restatement", "caseB4Renaming"]],
   ["B5", ["caseB5Invoice", "caseB5Credit", "caseB5Reissue"]],
-  ["B6", ["caseB6Invoice"]],
 ];
-
-const CUSTOMER_B_CASES = new Set(
-  FULL_INVOICE_CHANGE_CASES.filter(([, stages]) => stages.some(namesCustomerB)).map(
-    ([name]) => name,
-  ),
-);
 
 const FULL_INVOICE_CHANGE_SERIAL_ENDS = new Map(
   FULL_INVOICE_CHANGE_CASES.flatMap(([name, stages]) =>
@@ -1804,13 +1818,16 @@ const sameName = (a, b) =>
   String(b).trim().replace(/\s+/g, " ").toLowerCase();
 
 export function misspeltName(name) {
-  const letters = [...String(name).trim()];
+  const letters = Array.from(
+    new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(String(name).trim()),
+    ({ segment }) => segment,
+  );
   const middle = Math.floor(letters.length / 2);
   const forward = Array.from({ length: letters.length - middle }, (_, i) => middle + i);
   const backward = Array.from({ length: middle }, (_, i) => middle - 1 - i);
   for (const i of [...forward, ...backward]) {
     const [a, b] = [letters[i], letters[i + 1]];
-    if (b === undefined || !/\p{L}/u.test(a) || !/\p{L}/u.test(b)) continue;
+    if (b === undefined || !/^\p{L}/u.test(a) || !/^\p{L}/u.test(b)) continue;
     const swapped = [...letters.slice(0, i), b, a, ...letters.slice(i + 2)].join("");
     if (!sameName(swapped, letters.join(""))) return swapped;
   }
@@ -1825,10 +1842,7 @@ function customerBIsTaken(options) {
 }
 
 export function buildFullInvoiceChangesProbeRecords(options, stages, now, chain = []) {
-  if (
-    stages.some((stage) => CUSTOMER_B_CASES.has(stage.slice(4, 6))) &&
-    customerBIsTaken(options)
-  ) {
+  if (stages.some((stage) => stage.startsWith("caseB5")) && customerBIsTaken(options)) {
     throw new Error("customer B must have another tax number than customer A and the issuer");
   }
   const base = buildTestRecord({ ...options, now });
@@ -1836,15 +1850,12 @@ export function buildFullInvoiceChangesProbeRecords(options, stages, now, chain 
   const serialOf = (stage) =>
     `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-FIC-${FULL_INVOICE_CHANGE_SERIES[FULL_INVOICE_CHANGE_STAGES[stage].type]}/`)}-${FULL_INVOICE_CHANGE_SERIAL_ENDS.get(stage)}`;
   const customers = {
+    registered: () => undefined,
     misspelt: () => ({
       NombreRazon: misspeltName(options.recipientName),
       NIF: options.recipientNif,
     }),
     B: () => ({ NombreRazon: SECOND_CUSTOMER, NIF: options.otherRecipientNif }),
-    "B under another name": () => ({
-      NombreRazon: OTHER_NAME_FOR_CUSTOMER_B,
-      NIF: options.otherRecipientNif,
-    }),
   };
   for (const stage of stages) {
     const spec = FULL_INVOICE_CHANGE_STAGES[stage];
@@ -1872,7 +1883,9 @@ export function buildFullInvoiceChangesProbeRecords(options, stages, now, chain 
 }
 
 function fullInvoiceChangesExpected(stage) {
-  return FULL_INVOICE_CHANGE_STAGES[stage].reportedOnly ? undefined : { state: "Correcto" };
+  const { state = "Correcto" } = FULL_INVOICE_CHANGE_STAGES[stage];
+  if (state === null) return undefined;
+  return { state };
 }
 
 export function fullInvoiceChangesSummary(stage, entry) {
@@ -1899,7 +1912,10 @@ export function fullInvoiceChangesPassed(evidence, part) {
 }
 
 export function fullInvoiceChangesCustomerB(env, part) {
-  if (!fullInvoiceChangesCases(part).flat(2).some(namesCustomerB)) return {};
+  const namesCustomerB = fullInvoiceChangesCases(part)
+    .flat(2)
+    .some((stage) => FULL_INVOICE_CHANGE_STAGES[stage].customer === "B");
+  if (!namesCustomerB) return {};
   const otherRecipientNif = required("AEAT_TEST_SECOND_CUSTOMER_NIF", env);
   if (!hasValidNifControl(otherRecipientNif)) {
     throw new Error(
@@ -1932,16 +1948,15 @@ export function fullInvoiceChangesIdentities(options) {
 
 export async function submitFullInvoiceChangesProbe(client, cabecera, options, hooks) {
   const cases = fullInvoiceChangesCases(options.part);
-  const stages = cases.flat(2);
-  if (stages.some(namesCustomerB) && customerBIsTaken(options)) {
+  const customers = new Set(
+    cases.flat(2).map((stage) => FULL_INVOICE_CHANGE_STAGES[stage].customer),
+  );
+  if (customers.has("B") && customerBIsTaken(options)) {
     throw new Error(
-      "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so cases B5 and B6 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a",
+      "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a",
     );
   }
-  if (
-    stages.some((stage) => FULL_INVOICE_CHANGE_STAGES[stage].customer === "misspelt") &&
-    fullInvoiceChangesMisspeltName(options) === undefined
-  ) {
+  if (customers.has("misspelt") && fullInvoiceChangesMisspeltName(options) === undefined) {
     throw new Error(
       "Customer A's name (AEAT_TEST_RECIPIENT_NAME) has no two neighbouring different letters to swap, so cases B1, B3 and B4 cannot send it misspelt; nothing was sent: give customer A another name, or run part-a",
     );
@@ -4250,7 +4265,7 @@ async function main() {
 
   if (mode === "full-invoice-changes") {
     process.stdout.write(
-      `AEAT full-invoice-changes expectation: every record Correcto${fullInvoicePart === "part-a" ? ", part A's cases alone" : " except those reported only"}. Each case is its own installation and chain, one record per request, all dated today; each case begins with a full invoice (F1) of 34.10 to customer A, 22.00 at 10% and 12.10 at 21%, and every corrective names a customer and none is an R5. Part A cancels or splits an invoice: (A1) an R4 "I" to zero, customer A as sent; (A2) the same as an R1 "I"; (A3) an R1 "I" of one dish, -11.00, then an R4 "I" of the rest, -23.10, both naming the invoice; (A4) an R1 "S" restating it one dish lower, to 23.10, then an R4 "I" of -23.10 naming the R1 "S". Part B changes the customer. In B1, B3 and B4 the full invoice carries customer A's tax number under its registered name with two neighbouring letters swapped: (B1) then an R4 "S" with the same figures, rectified 30.00 + 4.10, under the registered name; (B2) the same with an unchanged full invoice and customer A as sent; (B3) an R1 "S" one dish lower under the registered name; (B4) an R1 "S" one dish lower still misspelt, then an R4 "S" naming it with its figures, rectified 20.00 + 3.10, under the registered name; (B5) an R4 "I" to zero, then a full invoice to customer B carrying FechaOperacion yesterday; (B6) a full invoice alone to customer B's tax number under another made-up name. The misspelt records and B6 are reported only, and a refusal of one does not stop its case. Exit 0 only when every record with an expectation is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for a record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. If a record with an expectation is answered otherwise, nothing more in its case is sent, and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. A run of all cases refuses before sending anything if customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library's tax-number check, or is the issuer's or customer A's, or if customer A's name has no two neighbouring different letters to swap. Test service only; results do not establish production behaviour.\n`,
+      `AEAT full-invoice-changes expectation: every record Correcto${fullInvoicePart === "part-a" ? ", part A's cases alone" : " except B1, B3 and B4's full invoices and B4's R1 \"S\", which are reported only"}. Each case is its own installation and chain, one record per request, all dated today; each case begins with a full invoice (F1) of 34.10 to customer A's tax number, 22.00 at 10% and 12.10 at 21%, and every corrective names a customer and none is an R5. Part A cancels or splits an invoice: (A1) an R4 "I" to zero, customer A as sent; (A2) the same as an R1 "I"; (A3) an R1 "I" of one dish, -11.00, then an R4 "I" of the rest, -23.10, both naming the invoice; (A4) an R1 "S" restating it one dish lower, to 23.10, then an R4 "I" of -23.10 naming the R1 "S". Part B changes the customer. In B1, B3 and B4 the full invoice carries customer A's tax number under its registered name with two neighbouring letters swapped: (B1) then an R4 "S" with the same figures, rectified 30.00 + 4.10, under the registered name; (B2) the same with an unchanged full invoice and customer A as sent; (B3) an R1 "S" one dish lower under the registered name; (B4) an R1 "S" one dish lower still misspelt, then an R4 "S" naming it with its figures, rectified 20.00 + 3.10, under the registered name; (B5) an R4 "I" to zero, then a full invoice to customer B carrying FechaOperacion yesterday. A refusal of a reported-only record does not stop its case. Exit 0 only when every record with an expectation is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for a record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. If a record with an expectation is answered otherwise, nothing more in its case is sent, and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. A run of all cases refuses before sending anything if customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library's tax-number check, or is the issuer's or customer A's, or if customer A's name has no two neighbouring different letters to swap. Test service only; results do not establish production behaviour.\n`,
     );
     const probeOptions = {
       nif,

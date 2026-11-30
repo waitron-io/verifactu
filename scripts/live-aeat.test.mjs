@@ -4404,6 +4404,36 @@ test("outage evidence redacts mixed decimal, hexadecimal and named XML reference
   });
 });
 
+test("outage evidence redacts a numeric XML reference to another letter case of an identity's character", () => {
+  const value = live.outageFlagEvidenceJson(
+    {
+      upper: "<name>GUE&#83;T &amp; FIRENDS &lt;C&gt;</name>",
+      lower: "<name>guest &amp; fi&#x0072;ends &lt;&#99;&gt;</name>",
+      hex: "<name>gue&#X53;t &amp; F&#X49;RENDS &lt;c&gt;</name>",
+      other: "<name>Gue&#84;t &amp; Firends &lt;C&gt;</name>",
+      longS: "<name>Gue&#383;t &amp; Firends &lt;C&gt;</name>",
+      longSHex: "<name>GUE&#x17f;T &amp; FIRENDS &lt;C&gt;</name>",
+      kelvin: "<name>&#8490;iosk Straße</name>",
+      kelvinHex: "<name>&#x212A;IOSK STRA&#7838;E</name>",
+      angstrom: "<name>Kiosk Str&#8491;ße</name>",
+      dotlessI: "<name>K&#x131;osk Straße</name>",
+    },
+    ["Guest & Firends <C>", "Kiosk Straße"],
+  );
+  assert.deepEqual(JSON.parse(value), {
+    upper: "<name>[identity]</name>",
+    lower: "<name>[identity]</name>",
+    hex: "<name>[identity]</name>",
+    other: "<name>Gue&#84;t &amp; Firends &lt;C&gt;</name>",
+    longS: "<name>[identity]</name>",
+    longSHex: "<name>[identity]</name>",
+    kelvin: "<name>[identity]</name>",
+    kelvinHex: "<name>[identity]</name>",
+    angstrom: "<name>Kiosk Str&#8491;ße</name>",
+    dotlessI: "<name>K&#x131;osk Straße</name>",
+  });
+});
+
 for (const outcome of ["expected", "fresh-warning", "transport-failure"]) {
   test(`outage CLI prints expectations first, redacts configured identities and exits for ${outcome}`, () => {
     const target = new URL("./live-aeat.mjs", import.meta.url).href;
@@ -8882,7 +8912,7 @@ function restatementCli(refuseSerialEnd) {
   return modeCli(["restatement-corrections"], refuseSerialEnd);
 }
 
-function modeCli(args, refuseSerialEnd, env = {}, capture = "") {
+function modeCli(args, refuseSerialEnd, env = {}, capture = "", refusalXml = "") {
   const source = `
     import { appendFileSync } from "node:fs";
     import https from "node:https";
@@ -8923,7 +8953,9 @@ function modeCli(args, refuseSerialEnd, env = {}, capture = "") {
           const response = new EventEmitter();
           response.statusCode = result.status;
           callback(response);
-          response.emit("data", Buffer.from(await result.text()));
+          const text = await result.text();
+          const refusalXml = ${JSON.stringify(refusalXml)};
+          response.emit("data", Buffer.from(refusalXml ? text.replaceAll("controlled refusal", refusalXml) : text));
           response.emit("end");
         } catch (error) { req.emit("error", error); }
       };
@@ -9037,7 +9069,6 @@ const FIC_CHAINS = [
   ["B3", ["caseB3Invoice", "caseB3Restatement"]],
   ["B4", ["caseB4Invoice", "caseB4Restatement", "caseB4Renaming"]],
   ["B5", ["caseB5Invoice", "caseB5Credit", "caseB5Reissue"]],
-  ["B6", ["caseB6Invoice"]],
 ];
 const FIC_STAGES = FIC_CHAINS.flatMap(([, stages]) => stages);
 const FIC_PART_A_STAGES = FIC_CHAINS.filter(([name]) => name.startsWith("A")).flatMap(
@@ -9075,7 +9106,6 @@ test("full-invoice-changes builds each case's records with the figures, the rect
   const customerA = [{ NombreRazon: "Cliente Uno", NIF: "11111111H" }];
   const misspelt = [{ NombreRazon: "Clienet Uno", NIF: "11111111H" }];
   const customerB = [{ NombreRazon: "Second Customer SL", NIF: "B99999997" }];
-  const customerBOtherName = [{ NombreRazon: "Other Name Trading SL", NIF: "B99999997" }];
   const invoice = { TipoFactura: "F1", lines: whole, CuotaTotal: "4.10", ImporteTotal: "34.10" };
   const toZero = (type, stage) => ({
     TipoFactura: type,
@@ -9163,7 +9193,6 @@ test("full-invoice-changes builds each case's records with the figures, the rect
     caseB5Invoice: invoice,
     caseB5Credit: toZero("R4", "caseB5Invoice"),
     caseB5Reissue: { ...invoice, customer: customerB, FechaOperacion: "26-09-2026" },
-    caseB6Invoice: { ...invoice, customer: customerBOtherName },
   };
   assert.deepEqual(Object.keys(records), FIC_STAGES);
   for (const stage of FIC_STAGES) {
@@ -9305,20 +9334,13 @@ for (const [stage, serialEnd] of [
   });
 }
 
-const FIC_REPORTED_ONLY = [
-  "caseB1Invoice",
-  "caseB3Invoice",
-  "caseB4Invoice",
-  "caseB4Restatement",
-  "caseB6Invoice",
-];
+const FIC_REPORTED_ONLY = ["caseB1Invoice", "caseB3Invoice", "caseB4Invoice", "caseB4Restatement"];
 
 for (const [stage, serialEnd, next] of [
   ["caseB1Invoice", "FF/20260927/12345-B1-1", "caseB1Restatement"],
   ["caseB3Invoice", "FF/20260927/12345-B3-1", "caseB3Restatement"],
   ["caseB4Invoice", "FF/20260927/12345-B4-1", "caseB4Restatement"],
   ["caseB4Restatement", "R1/20260927/12345-B4-2", "caseB4Renaming"],
-  ["caseB6Invoice", "FF/20260927/12345-B6-1", undefined],
 ]) {
   test(`full-invoice-changes reports ${stage} refused without failing the run, and carries on with its case`, async () => {
     const { evidence, requests } = await fullInvoiceChangesProbe({ reject: serialEnd });
@@ -9416,7 +9438,7 @@ test("full-invoice-changes summarises each record's case, kind and expectation",
     "Correcto",
   ];
   const misspeltInvoice = [
-    "full invoice of 34.10 to customer A's tax number under a misspelt name, 22.00 at 10% and 12.10 at 21% (F1)",
+    "full invoice to customer A's tax number under a misspelt name, of 34.10, 22.00 at 10% and 12.10 at 21% (F1)",
     "reported only",
   ];
   const lessOneDish = (customer, expected = "Correcto") => [
@@ -9464,7 +9486,10 @@ test("full-invoice-changes summarises each record's case, kind and expectation",
       caseB3Invoice: misspeltInvoice,
       caseB3Restatement: lessOneDish(registered),
       caseB4Invoice: misspeltInvoice,
-      caseB4Restatement: lessOneDish("customer A's tax number still misspelt", "reported only"),
+      caseB4Restatement: lessOneDish(
+        "customer A's tax number still under the misspelt name",
+        "reported only",
+      ),
       caseB4Renaming: [
         `restatement with the restated figures naming the restatement, rectified 20.00 + 3.10, ${registered} (R4 S)`,
         "Correcto",
@@ -9474,10 +9499,6 @@ test("full-invoice-changes summarises each record's case, kind and expectation",
       caseB5Reissue: [
         "full invoice to customer B of 34.10, carrying FechaOperacion yesterday (F1)",
         "Correcto",
-      ],
-      caseB6Invoice: [
-        "full invoice of 34.10 to customer B's tax number under another made-up name, Other Name Trading SL (F1)",
-        "reported only",
       ],
     },
   );
@@ -9506,7 +9527,7 @@ async function fullInvoiceChangesRefusedBeforeSending(options, message) {
 }
 
 const CUSTOMER_B_REFUSAL =
-  "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so cases B5 and B6 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a";
+  "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a";
 const UNMISSPELLABLE_REFUSAL =
   "Customer A's name (AEAT_TEST_RECIPIENT_NAME) has no two neighbouring different letters to swap, so cases B1, B3 and B4 cannot send it misspelt; nothing was sent: give customer A another name, or run part-a";
 
@@ -9582,6 +9603,11 @@ test("full-invoice-changes misspells a name by swapping two neighbouring letters
   assert.equal(live.misspeltName("  Guest & Friends <C> "), "Guest & Firends <C>");
   assert.equal(live.misspeltName("Ab 1234"), "bA 1234");
   assert.equal(live.misspeltName("Cañón"), "Caóñn");
+  assert.equal(live.misspeltName("Cañón".normalize("NFD")), "Caóñn".normalize("NFD"));
+  const acute = String.fromCodePoint(0x301);
+  assert.equal(live.misspeltName(`Ab${acute}`), `b${acute}A`);
+  assert.equal(live.misspeltName("ÁB"), "BÁ");
+  assert.equal(live.misspeltName("ÁB".normalize("NFD")), "BÁ".normalize("NFD"));
   for (const name of ["Cliente Uno", "Ab 1234", "AAab", "Ab 1234"]) {
     const misspelt = live.misspeltName(name);
     assert.notEqual(misspelt.trim().toLowerCase(), name.trim().toLowerCase(), name);
@@ -9639,10 +9665,6 @@ test("full-invoice-changes sends the misspelt name on the full invoice and the r
   for (const stage of ["caseB1Restatement", "caseB3Restatement", "caseB4Renaming"]) {
     assert.deepEqual(nameOn(stage), { NombreRazon: "Cliente Uno", NIF: "11111111H" }, stage);
   }
-  assert.deepEqual(nameOn("caseB6Invoice"), {
-    NombreRazon: "Other Name Trading SL",
-    NIF: "B99999997",
-  });
 });
 
 test("full-invoice-changes fails a record whose lookup finds it once, Correcto, with another hash", async () => {
@@ -9793,7 +9815,23 @@ for (const [args, refuse, status, stages] of [
     assert.equal(run.status, status, run.stderr + run.stdout);
     const lines = run.stdout.trim().split("\n");
     assert.equal(lines.length, 1 + stages.length * 3 + 1, run.stdout);
-    assert.match(lines[0], /^AEAT full-invoice-changes expectation: /);
+    assert.match(
+      lines[0],
+      args[1] === "part-a"
+        ? /^AEAT full-invoice-changes expectation: every record Correcto, part A's cases alone\. Each case /
+        : /^AEAT full-invoice-changes expectation: every record Correcto except B1, B3 and B4's full invoices and B4's R1 "S", which are reported only\. Each case /,
+    );
+    assert.ok(
+      lines[0].includes(
+        "each case begins with a full invoice (F1) of 34.10 to customer A's tax number, 22.00 at 10% and 12.10 at 21%",
+      ),
+      lines[0],
+    );
+    assert.ok(
+      lines[0].includes(" A refusal of a reported-only record does not stop its case. "),
+      lines[0],
+    );
+    assert.doesNotMatch(lines[0], /\bB6\b/);
     assert.match(lines[0], /Test service only; results do not establish production behaviour\.$/);
     const summaries = lines
       .filter((line) => / result: /.test(line))
@@ -9829,6 +9867,31 @@ for (const [args, refuse, status, stages] of [
     }
   });
 }
+
+test("full-invoice-changes CLI masks the misspelt name when B1's refusal echoes it in another letter case through numeric XML references", () => {
+  const run = modeCli(
+    ["full-invoice-changes"],
+    "FF/20261021/7654321-B1-1",
+    FIC_SECOND_CUSTOMER,
+    "",
+    "rejected GUE&#83;T &amp; FIRENDS &lt;C&gt; or gue&#x0053;t &amp; Fi&#X52;e&#110;ds &lt;c&gt;",
+  );
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const decoded = run.stdout.replace(/&#x([0-9a-f]+);|&#(\d+);/giu, (_, hex, decimal) =>
+    String.fromCodePoint(hex === undefined ? Number(decimal) : Number.parseInt(hex, 16)),
+  );
+  assert.deepEqual(decoded.match(/.{0,60}f(?:ir|ri)ends.{0,20}/giu) ?? [], []);
+  const lines = run.stdout.trim().split("\n");
+  const printed = [
+    lines.find((line) => line.startsWith("AEAT full-invoice-changes caseB1Invoice result: ")),
+    lines.find((line) => line.startsWith("AEAT full-invoice-changes caseB1Invoice: ")),
+    lines.at(-1),
+  ];
+  assert.match(printed[2], /^AEAT full-invoice-changes complete: /);
+  for (const line of printed) {
+    assert.ok(line.includes("rejected [identity] or [identity]"), line);
+  }
+});
 
 const NOT_A_TAX_NUMBER =
   "AEAT_TEST_SECOND_CUSTOMER_NIF is not a well-formed Spanish tax number (its form or control character is wrong); nothing was sent: set it to customer B's NIF, or run part-a";
