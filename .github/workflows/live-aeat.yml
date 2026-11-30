@@ -39,6 +39,7 @@ on:
           - canje
           - restatement-corrections
           - full-invoice-changes
+          - credit-then-full-invoice
         default: consult
         required: true
       cases:

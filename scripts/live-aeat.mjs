@@ -1524,6 +1524,7 @@ function chainedProbeRecord(
     generatedAt,
     installation,
     recipient,
+    validated = true,
   },
 ) {
   const { offsetMinutes } = madridClock(generatedAt);
@@ -1560,7 +1561,7 @@ function chainedProbeRecord(
   if (["F2", "R5"].includes(type)) delete body.Destinatarios;
   else if (recipient) body.Destinatarios = { IDDestinatario: [recipient] };
   const record = { ...body, Huella: computeHuella(body) };
-  assertValid(record, { now: generatedAt });
+  if (validated) assertValid(record, { now: generatedAt });
   return record;
 }
 
@@ -1970,6 +1971,205 @@ export async function submitFullInvoiceChangesProbe(client, cabecera, options, h
       build: buildFullInvoiceChangesProbeRecords,
       expected: fullInvoiceChangesExpected,
       stopCaseOnMismatch: true,
+    },
+    hooks,
+  );
+}
+
+const TWELVE_AT_TWO_RATES = [
+  ["10.00", "4.55", "0.45"],
+  ["21.00", "5.79", "1.21"],
+];
+
+// `clockOf` freezes this record's FechaHoraHusoGenRegistro to the named
+// record's, as Waitron writes a credit and its full invoice with one clock.
+// The build stops when that time is over 200 seconds old, because AEAT answers
+// 2004 for a record generated more than 240 seconds before it arrives.
+// `unvalidated` skips the library's validate so AEAT, not the library, answers
+// case (c): its future FechaOperacion is a validate error.
+const CREDIT_THEN_FULL_STAGES = {
+  caseAReceipt: {
+    record: "receipt of 9.00 at 10% dated today (F2)",
+    type: "F2",
+    lines: NINE_AT_TEN,
+  },
+  caseACredit: {
+    record: "credit of -9.00 at 10% dated today, no FechaOperacion (F2)",
+    type: "F2",
+    lines: negated(NINE_AT_TEN),
+  },
+  caseAInvoice: {
+    record:
+      "full invoice of 9.00 at 10% to the recipient dated today, no FechaOperacion, generated at the credit's time (F1)",
+    type: "F1",
+    lines: NINE_AT_TEN,
+    clockOf: "caseACredit",
+  },
+  caseBReceipt: {
+    record: "receipt of 12.00, 5.00 at 10% and 7.00 at 21%, dated yesterday (F2)",
+    type: "F2",
+    day: -1,
+    lines: TWELVE_AT_TWO_RATES,
+  },
+  caseBCredit: {
+    record: "credit of -12.00 at both rates dated today, FechaOperacion yesterday (F2)",
+    type: "F2",
+    operation: -1,
+    lines: negated(TWELVE_AT_TWO_RATES),
+  },
+  caseBInvoice: {
+    record:
+      "full invoice of 12.00 at both rates to the recipient dated today, FechaOperacion yesterday, generated at the credit's time (F1)",
+    type: "F1",
+    operation: -1,
+    lines: TWELVE_AT_TWO_RATES,
+    clockOf: "caseBCredit",
+  },
+  caseCCredit: {
+    record: "credit of -9.00 at 10% dated today, FechaOperacion tomorrow (F2)",
+    type: "F2",
+    operation: 1,
+    lines: negated(NINE_AT_TEN),
+    reportedOnly: true,
+    unvalidated: true,
+    expectedText: "reported only (expected refused)",
+  },
+  caseDInvoice: {
+    record:
+      "full invoice of 12.00 at both rates to the recipient dated today, FechaOperacion yesterday (F1)",
+    type: "F1",
+    operation: -1,
+    lines: TWELVE_AT_TWO_RATES,
+    reportedOnly: true,
+  },
+  caseDReplacement: {
+    record:
+      "replacement of the full invoice with the same figures, FechaOperacion yesterday, rectified 0.00 + 0.00 (R4 S)",
+    type: "R4",
+    names: "caseDInvoice",
+    operation: -1,
+    lines: TWELVE_AT_TWO_RATES,
+    rectified: ["0.00", "0.00"],
+    reportedOnly: true,
+  },
+  caseECredit: {
+    record: "credit of -12.00 at both rates dated today, FechaOperacion yesterday (F2)",
+    type: "F2",
+    operation: -1,
+    lines: negated(TWELVE_AT_TWO_RATES),
+    reportedOnly: true,
+  },
+  caseEReplacement: {
+    record:
+      "replacement of the credit with the same negative figures, FechaOperacion yesterday, rectified 0.00 + 0.00 (R5 S)",
+    type: "R5",
+    names: "caseECredit",
+    operation: -1,
+    lines: negated(TWELVE_AT_TWO_RATES),
+    rectified: ["0.00", "0.00"],
+    reportedOnly: true,
+  },
+};
+
+const CREDIT_THEN_FULL_CASES = [
+  [["caseAReceipt"], ["caseACredit"], ["caseAInvoice"]],
+  [["caseBReceipt"], ["caseBCredit"], ["caseBInvoice"]],
+  [["caseCCredit"]],
+  [["caseDInvoice"], ["caseDReplacement"]],
+  [["caseECredit"], ["caseEReplacement"]],
+];
+
+const CREDIT_THEN_FULL_CHAIN_START = new Map(
+  CREDIT_THEN_FULL_CASES.flatMap((requests) =>
+    requests.flat().map((stage) => [stage, requests[0][0]]),
+  ),
+);
+
+const CREDIT_THEN_FULL_SERIAL_ENDS = new Map(
+  CREDIT_THEN_FULL_CASES.flatMap((requests) =>
+    requests.flat().map((stage, i) => [stage, `${stage[4]}${i + 1}`]),
+  ),
+);
+
+const CREDIT_THEN_FULL_SERIES = { F2: "FS", F1: "FF", R4: "R4", R5: "R5" };
+
+export function buildCreditThenFullInvoiceProbeRecords(options, stages, now, chain = []) {
+  const base = buildTestRecord({ ...options, now });
+  const built = [...chain];
+  const serialOf = (stage) =>
+    `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-CFI-${CREDIT_THEN_FULL_SERIES[CREDIT_THEN_FULL_STAGES[stage].type]}/`)}-${CREDIT_THEN_FULL_SERIAL_ENDS.get(stage)}`;
+  for (const stage of stages) {
+    const spec = CREDIT_THEN_FULL_STAGES[stage];
+    const letter = stage[4].toLowerCase();
+    const start = CREDIT_THEN_FULL_CHAIN_START.get(stage);
+    assertChainDay(built, now, CREDIT_THEN_FULL_STAGES[start].day ?? 0, letter);
+    const clockRecord = namedRecord(built, stage, spec.clockOf, serialOf);
+    const clockAge = clockRecord
+      ? now.getTime() - Date.parse(clockRecord.FechaHoraHusoGenRegistro)
+      : 0;
+    if (clockAge > 200_000) {
+      throw new Error(
+        `Case (${letter})'s full invoice would carry its credit's FechaHoraHusoGenRegistro ${clockRecord.FechaHoraHusoGenRegistro}, so it would be at least ${Math.floor(clockAge / 1000)} seconds old on arrival against AEAT's 240-second margin: nothing more was sent; run again`,
+      );
+    }
+    const record = chainedProbeRecord(base, {
+      serial: serialOf(stage),
+      issueDate: madridDayFrom(now, spec.day ?? 0),
+      reference: `CI-CFI-${options.runId}-${CREDIT_THEN_FULL_SERIAL_ENDS.get(stage).toUpperCase()}`,
+      type: spec.type,
+      named: namedRecord(built, stage, spec.names, serialOf),
+      rectified: spec.rectified,
+      operationDate: spec.operation ? madridDayFrom(now, spec.operation) : undefined,
+      description: `Credit then full invoice probe: case ${letter} ${stage.slice(5)}`,
+      lines: spec.lines,
+      previous: built.at(-1),
+      generatedAt: clockRecord ? new Date(clockRecord.FechaHoraHusoGenRegistro) : now,
+      installation: `CI-CFI-${options.runId}-${letter.toUpperCase()}`,
+      validated: !spec.unvalidated,
+    });
+    built.push(record);
+  }
+  return built.slice(chain.length);
+}
+
+function creditThenFullInvoiceExpected(stage) {
+  return CREDIT_THEN_FULL_STAGES[stage].reportedOnly ? undefined : { state: "Correcto" };
+}
+
+export function creditThenFullInvoiceSummary(stage, entry) {
+  return {
+    case: stage[4].toLowerCase(),
+    record: CREDIT_THEN_FULL_STAGES[stage].record,
+    expected:
+      creditThenFullInvoiceExpected(stage)?.state ??
+      CREDIT_THEN_FULL_STAGES[stage].expectedText ??
+      "reported only",
+    ...answerSummary(entry),
+  };
+}
+
+export function creditThenFullInvoicePassed(evidence) {
+  return (
+    !evidence.incomplete &&
+    Object.keys(CREDIT_THEN_FULL_STAGES)
+      .filter((stage) => creditThenFullInvoiceExpected(stage) !== undefined)
+      .every(
+        (stage) =>
+          evidence[stage]?.matchesExpectation === true &&
+          evidence.consulta?.[stage]?.matchesExpectation === true,
+      )
+  );
+}
+
+export function submitCreditThenFullInvoiceProbe(client, cabecera, options, hooks) {
+  return submitChainedProbe(
+    client,
+    cabecera,
+    options,
+    {
+      cases: CREDIT_THEN_FULL_CASES,
+      build: buildCreditThenFullInvoiceProbeRecords,
+      expected: creditThenFullInvoiceExpected,
     },
     hooks,
   );
@@ -4115,6 +4315,7 @@ async function main() {
       "canje",
       "restatement-corrections",
       "full-invoice-changes",
+      "credit-then-full-invoice",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -4358,6 +4559,56 @@ async function main() {
       `AEAT restatement-corrections complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
     );
     if (!restatementPassed(evidence)) process.exitCode = 1;
+    return;
+  }
+
+  if (mode === "credit-then-full-invoice") {
+    process.stdout.write(
+      "AEAT credit-then-full-invoice expectation: cases (a) and (b) every record Correcto; cases (c), (d) and (e) reported only. Each case is its own installation and chain, one record per request. Case (a) is a receipt (F2) of 9.00 dated today, then a credit (F2 of -9.00) dated today, then a full invoice (F1) of 9.00 to the recipient dated today; case (b) is a receipt of 12.00 at 10% and 21% dated yesterday, then its credit dated today carrying FechaOperacion yesterday, then a full invoice dated today carrying FechaOperacion yesterday. In (a) and (b) the credit and the full invoice carry the same FechaHoraHusoGenRegistro, as Waitron writes them; the run stops before sending a full invoice whose shared time is over 200 seconds old, since AEAT allows 240 seconds. Case (c) is a credit dated today carrying FechaOperacion tomorrow, expected refused: its answer shows whether the test service reads FechaOperacion on these records. Case (d) is a full invoice like (b)'s, alone in its own chain, then an R4 S replacing it with the same figures, rectified 0.00 + 0.00; case (e) is a credit like (b)'s, alone in its own chain with no receipt before it, then an R5 S replacing it with the same negative figures, rectified 0.00 + 0.00. (d)'s and (e)'s originals are ordinary records, so if AEAT accepts them the replacements show its answer to an R4 S or R5 S at 0.00 replacing an accepted record, not a refused one: read their EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Exit 0 only when every record of (a) and (b) is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup of (c), (d) and (e) gets a readable answer; any other result exits 1 for the owner to read: for an (a) or (b) record Incorrecto, read its CodigoErrorRegistro. Test service only; results do not establish production behaviour.\n",
+    );
+    const probeOptions = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+      runId,
+    };
+    const identities = [
+      nif,
+      name,
+      probeOptions.systemNif,
+      probeOptions.systemName,
+      recipient.NIF,
+      recipient.NombreRazon,
+    ];
+    const evidence = await submitCreditThenFullInvoiceProbe(client, cabecera, probeOptions, {
+      rawExchange: () => ({ request: lastRawRequest, reply: lastRawReply }),
+      clearRawExchange: () => {
+        lastRawRequest = undefined;
+        lastRawReply = undefined;
+      },
+      report: (request, entries) => {
+        for (const [stage, entry] of entries) {
+          process.stdout.write(
+            `AEAT credit-then-full-invoice ${stage} result: ${outageFlagEvidenceJson(creditThenFullInvoiceSummary(stage, entry), identities)}\n`,
+          );
+        }
+        process.stdout.write(
+          `AEAT credit-then-full-invoice ${request.stages.join("+")}: ${outageFlagEvidenceJson(request, identities)}\n`,
+        );
+      },
+      reportConsulta: (stage, entry) => {
+        process.stdout.write(
+          `AEAT credit-then-full-invoice ${stage} consulta: ${outageFlagEvidenceJson(entry, identities)}\n`,
+        );
+      },
+    });
+    process.stdout.write(
+      `AEAT credit-then-full-invoice complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
+    );
+    if (!creditThenFullInvoicePassed(evidence)) process.exitCode = 1;
     return;
   }
 
