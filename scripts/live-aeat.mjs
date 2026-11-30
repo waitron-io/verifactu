@@ -1121,7 +1121,7 @@ const NOT_SENT_AFTER_MISMATCH =
 // before it, because AEAT answered 2004 for a record generated over 240
 // seconds before it arrived. A stage whose `expected` is undefined is reported
 // without a verdict. With `stopCaseOnMismatch`, a case sends nothing more once
-// a line is answered otherwise, so no later record names a refused one.
+// a line is answered otherwise.
 async function submitChainedProbe(
   client,
   cabecera,
@@ -2170,6 +2170,162 @@ export function submitCreditThenFullInvoiceProbe(client, cabecera, options, hook
       cases: CREDIT_THEN_FULL_CASES,
       build: buildCreditThenFullInvoiceProbeRecords,
       expected: creditThenFullInvoiceExpected,
+    },
+    hooks,
+  );
+}
+
+const REFUSED_CREDIT_SERIES = { F2: "FS", F1: "FF", R5: "R5" };
+
+const REFUSED_CREDIT_STAGES = {
+  caseAReceipt: {
+    record: "receipt of 9.00 at 10% dated today (F2)",
+    type: "F2",
+    lines: NINE_AT_TEN,
+  },
+  caseACredit: {
+    record: "credit of -9.00 at 10% dated tomorrow, no FechaOperacion (F2)",
+    type: "F2",
+    day: 1,
+    lines: negated(NINE_AT_TEN),
+    state: "Incorrecto",
+    code: 1112,
+  },
+  caseAReplacement: {
+    record:
+      "replacement of the refused credit with the same negative figures dated today, rectified 0.00 + 0.00 (R5 S)",
+    type: "R5",
+    names: "caseACredit",
+    lines: negated(NINE_AT_TEN),
+    rectified: ["0.00", "0.00"],
+    state: null,
+  },
+  caseAInvoice: {
+    record: "full invoice of 9.00 at 10% to the recipient dated today, no FechaOperacion (F1)",
+    type: "F1",
+    lines: NINE_AT_TEN,
+    state: null,
+  },
+  caseBReceipt: {
+    record: "receipt of 12.00, 5.00 at 10% and 7.00 at 21%, dated yesterday (F2)",
+    type: "F2",
+    day: -1,
+    lines: TWELVE_AT_TWO_RATES,
+  },
+  caseBCredit: {
+    record: "credit of -12.00 at both rates dated tomorrow, FechaOperacion yesterday (F2)",
+    type: "F2",
+    day: 1,
+    operation: -1,
+    lines: negated(TWELVE_AT_TWO_RATES),
+    state: "Incorrecto",
+    code: 1112,
+  },
+  caseBReplacement: {
+    record:
+      "replacement of the refused credit with the same negative figures dated today, FechaOperacion yesterday, rectified 0.00 + 0.00 (R5 S)",
+    type: "R5",
+    names: "caseBCredit",
+    operation: -1,
+    lines: negated(TWELVE_AT_TWO_RATES),
+    rectified: ["0.00", "0.00"],
+    state: null,
+  },
+  caseBInvoice: {
+    record:
+      "full invoice of 12.00 at both rates to the recipient dated today, FechaOperacion yesterday (F1)",
+    type: "F1",
+    operation: -1,
+    lines: TWELVE_AT_TWO_RATES,
+    state: null,
+  },
+};
+
+const REFUSED_CREDIT_CASES = [
+  [["caseAReceipt"], ["caseACredit"], ["caseAReplacement"], ["caseAInvoice"]],
+  [["caseBReceipt"], ["caseBCredit"], ["caseBReplacement"], ["caseBInvoice"]],
+];
+
+const REFUSED_CREDIT_CHAIN_START = new Map(
+  REFUSED_CREDIT_CASES.flatMap((requests) =>
+    requests.flat().map((stage) => [stage, requests[0][0]]),
+  ),
+);
+
+const REFUSED_CREDIT_SERIAL_ENDS = new Map(
+  REFUSED_CREDIT_CASES.flatMap((requests) =>
+    requests.flat().map((stage, i) => [stage, `${stage[4]}${i + 1}`]),
+  ),
+);
+
+export function buildRefusedCreditReplacementProbeRecords(options, stages, now, chain = []) {
+  const base = buildTestRecord({ ...options, now });
+  const built = [...chain];
+  const serialOf = (stage) =>
+    `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-RCR-${REFUSED_CREDIT_SERIES[REFUSED_CREDIT_STAGES[stage].type]}/`)}-${REFUSED_CREDIT_SERIAL_ENDS.get(stage)}`;
+  for (const stage of stages) {
+    const spec = REFUSED_CREDIT_STAGES[stage];
+    const letter = stage[4].toLowerCase();
+    const start = REFUSED_CREDIT_CHAIN_START.get(stage);
+    assertChainDay(built, now, REFUSED_CREDIT_STAGES[start].day ?? 0, letter);
+    built.push(
+      chainedProbeRecord(base, {
+        serial: serialOf(stage),
+        issueDate: madridDayFrom(now, spec.day ?? 0),
+        reference: `CI-RCR-${options.runId}-${REFUSED_CREDIT_SERIAL_ENDS.get(stage).toUpperCase()}`,
+        type: spec.type,
+        named: namedRecord(built, stage, spec.names, serialOf),
+        rectified: spec.rectified,
+        operationDate: spec.operation ? madridDayFrom(now, spec.operation) : undefined,
+        description: `Refused credit replacement probe: case ${letter} ${stage.slice(5)}`,
+        lines: spec.lines,
+        previous: built.at(-1),
+        generatedAt: spec.day === 1 ? sameMadridTimeTomorrow(now) : now,
+        installation: `CI-RCR-${options.runId}-${letter.toUpperCase()}`,
+      }),
+    );
+  }
+  return built.slice(chain.length);
+}
+
+function refusedCreditReplacementExpected(stage) {
+  const { state = "Correcto", code } = REFUSED_CREDIT_STAGES[stage];
+  if (state === null) return undefined;
+  return { state, code, text: code === undefined ? state : `${state} ${code}` };
+}
+
+export function refusedCreditReplacementSummary(stage, entry) {
+  return {
+    case: stage[4].toLowerCase(),
+    record: REFUSED_CREDIT_STAGES[stage].record,
+    expected: refusedCreditReplacementExpected(stage)?.text ?? "reported only",
+    ...answerSummary(entry),
+  };
+}
+
+export function refusedCreditReplacementPassed(evidence) {
+  return (
+    !evidence.incomplete &&
+    Object.keys(REFUSED_CREDIT_STAGES)
+      .filter((stage) => refusedCreditReplacementExpected(stage) !== undefined)
+      .every(
+        (stage) =>
+          evidence[stage]?.matchesExpectation === true &&
+          evidence.consulta?.[stage]?.matchesExpectation === true,
+      )
+  );
+}
+
+export function submitRefusedCreditReplacementProbe(client, cabecera, options, hooks) {
+  return submitChainedProbe(
+    client,
+    cabecera,
+    options,
+    {
+      cases: REFUSED_CREDIT_CASES,
+      build: buildRefusedCreditReplacementProbeRecords,
+      expected: refusedCreditReplacementExpected,
+      stopCaseOnMismatch: true,
     },
     hooks,
   );
@@ -4316,6 +4472,7 @@ async function main() {
       "restatement-corrections",
       "full-invoice-changes",
       "credit-then-full-invoice",
+      "refused-credit-replacement",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -4609,6 +4766,63 @@ async function main() {
       `AEAT credit-then-full-invoice complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
     );
     if (!creditThenFullInvoicePassed(evidence)) process.exitCode = 1;
+    return;
+  }
+
+  if (mode === "refused-credit-replacement") {
+    process.stdout.write(
+      'AEAT refused-credit-replacement expectation: in cases (a) and (b) the receipt Correcto and its credit Incorrecto with 1112; the replacement and the full invoice reported only. Each case is its own installation and chain, one record per request. Case (a) is a receipt (F2) of 9.00 at 10% dated today, then its credit (F2 of -9.00) dated tomorrow, then an R5 "S" dated today replacing the credit with the same negative figures, rectified 0.00 + 0.00 and naming the credit\'s number and date, then a full invoice (F1) of 9.00 to the recipient dated today; case (b) is a receipt of 12.00 at 10% and 21% dated yesterday, then its credit dated tomorrow, the R5 "S" and the full invoice dated today, all three carrying FechaOperacion yesterday. The credits are dated tomorrow so AEAT refuses them as dated in the future, as a box whose clock ran ahead would see; the R5 "S" asks whether AEAT accepts a negative replacement for a refused credit, and the full invoice whether it accepts the full invoice after it. The full invoice follows the R5 "S" in its chain, not the credit as Waitron chains it, so its answer is for that order. Read their EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro: an accepted or refused replacement is the result, not a failure. Exit 0 only when each receipt is Correcto and its lookup finds it once, Correcto, with the hash sent, each credit is Incorrecto with 1112 and its lookup finds nothing, and every request and lookup gets a readable answer. A receipt or credit answered otherwise stops its case and the run exits 1; a credit answered otherwise means its case did not test a refused credit\'s replacement. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Test service only; results do not establish production behaviour.\n',
+    );
+    const probeOptions = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+      runId,
+    };
+    const identities = [
+      nif,
+      name,
+      probeOptions.systemNif,
+      probeOptions.systemName,
+      recipient.NIF,
+      recipient.NombreRazon,
+    ];
+    const evidence = await submitRefusedCreditReplacementProbe(client, cabecera, probeOptions, {
+      rawExchange: () => ({ request: lastRawRequest, reply: lastRawReply }),
+      clearRawExchange: () => {
+        lastRawRequest = undefined;
+        lastRawReply = undefined;
+      },
+      report: (request, entries) => {
+        for (const [stage, entry] of entries) {
+          process.stdout.write(
+            `AEAT refused-credit-replacement ${stage} result: ${outageFlagEvidenceJson(refusedCreditReplacementSummary(stage, entry), identities)}\n`,
+          );
+        }
+        process.stdout.write(
+          `AEAT refused-credit-replacement ${request.stages.join("+")}: ${outageFlagEvidenceJson(request, identities)}\n`,
+        );
+      },
+      reportConsulta: (stage, entry) => {
+        process.stdout.write(
+          `AEAT refused-credit-replacement ${stage} consulta: ${outageFlagEvidenceJson(entry, identities)}\n`,
+        );
+      },
+    });
+    for (const stage of ["caseACredit", "caseBCredit"]) {
+      if (evidence[stage]?.line !== undefined && evidence[stage].matchesExpectation !== true) {
+        process.stdout.write(
+          `AEAT refused-credit-replacement case (${stage[4].toLowerCase()}) did not test what it is for: its credit was not answered Incorrecto with 1112\n`,
+        );
+      }
+    }
+    process.stdout.write(
+      `AEAT refused-credit-replacement complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
+    );
+    if (!refusedCreditReplacementPassed(evidence)) process.exitCode = 1;
     return;
   }
 

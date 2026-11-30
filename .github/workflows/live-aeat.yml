@@ -40,6 +40,7 @@ on:
           - restatement-corrections
           - full-invoice-changes
           - credit-then-full-invoice
+          - refused-credit-replacement
         default: consult
         required: true
       cases:
