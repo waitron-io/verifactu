@@ -215,6 +215,10 @@ function certificateFetch(endpoint, pfx, passphrase) {
           response.on("end", () =>
             resolve(new Response(Buffer.concat(chunks), { status: response.statusCode ?? 500 })),
           );
+          response.on("error", reject);
+          response.on("close", () => {
+            if (!response.complete) reject(new Error("AEAT's reply was cut off before it ended"));
+          });
         },
       );
       req.on("timeout", () => req.destroy(new Error("AEAT request timed out")));
@@ -971,6 +975,11 @@ function verifiedReplyLines(request, records) {
   if (!request.exchange?.request || !request.exchange?.reply) {
     return { unverified: "the raw request or reply was not captured" };
   }
+  if (!isSubmissionWait(request.response.TiempoEsperaEnvio)) {
+    return {
+      unverified: `AEAT's reply gives no usable TiempoEsperaEnvio: ${request.response.TiempoEsperaEnvioRaw ?? "(none)"}`,
+    };
+  }
   const lines = request.response.RespuestaLinea ?? [];
   if (lines.length !== records.length) {
     return { unverified: `AEAT's reply has ${lines.length} lines, not ${records.length}` };
@@ -1121,7 +1130,7 @@ const NOT_SENT_AFTER_MISMATCH =
 // before it, because AEAT answered 2004 for a record generated over 240
 // seconds before it arrived. A stage whose `expected` is undefined is reported
 // without a verdict. With `stopCaseOnMismatch`, a case sends nothing more once
-// a line is answered otherwise.
+// a line is answered otherwise, unless `carriesOn(stage, line)` returns true.
 async function submitChainedProbe(
   client,
   cabecera,
@@ -1206,7 +1215,11 @@ async function submitChainedProbe(
       previousResponse = request.response;
       caseStopped =
         probe.stopCaseOnMismatch === true &&
-        entries.some((entry) => entry.matchesExpectation === false);
+        stages.some(
+          (stage, i) =>
+            entries[i].matchesExpectation === false &&
+            probe.carriesOn?.(stage, entries[i].line) !== true,
+        );
     }
   }
   evidence.consulta = {};
@@ -2326,6 +2339,193 @@ export function submitRefusedCreditReplacementProbe(client, cabecera, options, h
       build: buildRefusedCreditReplacementProbeRecords,
       expected: refusedCreditReplacementExpected,
       stopCaseOnMismatch: true,
+    },
+    hooks,
+  );
+}
+
+const REFUSED_REISSUE_SERIES = { F2: "FS", F1: "FF", R4: "R4", R5: "R5" };
+
+const REFUSED_REISSUE_STAGES = {
+  caseAReceipt: {
+    record: "receipt of 9.00 at 10% dated today (F2)",
+    type: "F2",
+    lines: NINE_AT_TEN,
+  },
+  caseACredit: {
+    record: "credit of -9.00 at 10% dated tomorrow, no FechaOperacion (F2)",
+    type: "F2",
+    day: 1,
+    lines: negated(NINE_AT_TEN),
+    state: "Incorrecto",
+    code: 1112,
+  },
+  caseAInvoice: {
+    record:
+      "full invoice of 9.00 at 10% to the recipient dated tomorrow, no FechaOperacion, in the credit's request (F1)",
+    type: "F1",
+    day: 1,
+    lines: NINE_AT_TEN,
+    state: "Incorrecto",
+    code: 1112,
+  },
+  caseAInvoiceReplacement: {
+    record:
+      "replacement of the refused full invoice with the same figures to the recipient dated today, rectified 0.00 + 0.00 (R4 S)",
+    type: "R4",
+    names: "caseAInvoice",
+    lines: NINE_AT_TEN,
+    rectified: ["0.00", "0.00"],
+  },
+  caseACreditReplacement: {
+    record:
+      "replacement of the refused credit with the same negative figures dated today, rectified 0.00 + 0.00 (R5 S)",
+    type: "R5",
+    names: "caseACredit",
+    lines: negated(NINE_AT_TEN),
+    rectified: ["0.00", "0.00"],
+  },
+  caseBReceipt: {
+    record: "receipt of 12.00, 5.00 at 10% and 7.00 at 21%, dated yesterday (F2)",
+    type: "F2",
+    day: -1,
+    lines: TWELVE_AT_TWO_RATES,
+  },
+  caseBCredit: {
+    record: "credit of -12.00 at both rates dated tomorrow, FechaOperacion yesterday (F2)",
+    type: "F2",
+    day: 1,
+    operation: -1,
+    lines: negated(TWELVE_AT_TWO_RATES),
+    state: "Incorrecto",
+    code: 1112,
+  },
+  caseBInvoice: {
+    record:
+      "full invoice of 12.00 at both rates to the recipient dated tomorrow, FechaOperacion yesterday, in the credit's request (F1)",
+    type: "F1",
+    day: 1,
+    operation: -1,
+    lines: TWELVE_AT_TWO_RATES,
+    state: "Incorrecto",
+    code: 1112,
+  },
+  caseBInvoiceReplacement: {
+    record:
+      "replacement of the refused full invoice with the same figures to the recipient dated today, FechaOperacion yesterday, rectified 0.00 + 0.00 (R4 S)",
+    type: "R4",
+    names: "caseBInvoice",
+    operation: -1,
+    lines: TWELVE_AT_TWO_RATES,
+    rectified: ["0.00", "0.00"],
+  },
+  caseBCreditReplacement: {
+    record:
+      "replacement of the refused credit with the same negative figures dated today, FechaOperacion yesterday, rectified 0.00 + 0.00 (R5 S)",
+    type: "R5",
+    names: "caseBCredit",
+    operation: -1,
+    lines: negated(TWELVE_AT_TWO_RATES),
+    rectified: ["0.00", "0.00"],
+  },
+};
+
+const REFUSED_REISSUE_CASES = [
+  [
+    ["caseAReceipt"],
+    ["caseACredit", "caseAInvoice"],
+    ["caseAInvoiceReplacement"],
+    ["caseACreditReplacement"],
+  ],
+  [
+    ["caseBReceipt"],
+    ["caseBCredit", "caseBInvoice"],
+    ["caseBInvoiceReplacement"],
+    ["caseBCreditReplacement"],
+  ],
+];
+
+const REFUSED_REISSUE_CHAIN_START = new Map(
+  REFUSED_REISSUE_CASES.flatMap((requests) =>
+    requests.flat().map((stage) => [stage, requests[0][0]]),
+  ),
+);
+
+const REFUSED_REISSUE_SERIAL_ENDS = new Map(
+  REFUSED_REISSUE_CASES.flatMap((requests) =>
+    requests.flat().map((stage, i) => [stage, `${stage[4]}${i + 1}`]),
+  ),
+);
+
+export function buildRefusedReissueRepairProbeRecords(options, stages, now, chain = []) {
+  const base = buildTestRecord({ ...options, now });
+  const built = [...chain];
+  const serialOf = (stage) =>
+    `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-RRR-${REFUSED_REISSUE_SERIES[REFUSED_REISSUE_STAGES[stage].type]}/`)}-${REFUSED_REISSUE_SERIAL_ENDS.get(stage)}`;
+  for (const stage of stages) {
+    const spec = REFUSED_REISSUE_STAGES[stage];
+    const letter = stage[4].toLowerCase();
+    const start = REFUSED_REISSUE_CHAIN_START.get(stage);
+    assertChainDay(built, now, REFUSED_REISSUE_STAGES[start].day ?? 0, letter);
+    built.push(
+      chainedProbeRecord(base, {
+        serial: serialOf(stage),
+        issueDate: madridDayFrom(now, spec.day ?? 0),
+        reference: `CI-RRR-${options.runId}-${REFUSED_REISSUE_SERIAL_ENDS.get(stage).toUpperCase()}`,
+        type: spec.type,
+        named: namedRecord(built, stage, spec.names, serialOf),
+        rectified: spec.rectified,
+        operationDate: spec.operation ? madridDayFrom(now, spec.operation) : undefined,
+        description: `Refused reissue repair probe: case ${letter} ${stage.slice(5)}`,
+        lines: spec.lines,
+        previous: built.at(-1),
+        generatedAt: spec.day === 1 ? sameMadridTimeTomorrow(now) : now,
+        installation: `CI-RRR-${options.runId}-${letter.toUpperCase()}`,
+      }),
+    );
+  }
+  return built.slice(chain.length);
+}
+
+function refusedReissueRepairExpected(stage) {
+  const { state = "Correcto", code } = REFUSED_REISSUE_STAGES[stage];
+  return { state, code, text: code === undefined ? state : `${state} ${code}` };
+}
+
+export function refusedReissueRepairSummary(stage, entry) {
+  return {
+    case: stage[4].toLowerCase(),
+    record: REFUSED_REISSUE_STAGES[stage].record,
+    expected: refusedReissueRepairExpected(stage).text,
+    ...answerSummary(entry),
+  };
+}
+
+export function refusedReissueRepairPassed(evidence) {
+  return (
+    !evidence.incomplete &&
+    Object.keys(REFUSED_REISSUE_STAGES).every(
+      (stage) =>
+        evidence[stage]?.matchesExpectation === true &&
+        evidence.consulta?.[stage]?.matchesExpectation === true,
+    )
+  );
+}
+
+export function submitRefusedReissueRepairProbe(client, cabecera, options, hooks) {
+  return submitChainedProbe(
+    client,
+    cabecera,
+    options,
+    {
+      cases: REFUSED_REISSUE_CASES,
+      build: buildRefusedReissueRepairProbeRecords,
+      expected: refusedReissueRepairExpected,
+      stopCaseOnMismatch: true,
+      // Waitron's planned fix offers the credit's replacement once AEAT holds the
+      // full invoice, answered Correcto or AceptadoConErrores.
+      carriesOn: (stage, line) =>
+        REFUSED_REISSUE_STAGES[stage].type === "R4" && line.EstadoRegistro === "AceptadoConErrores",
     },
     hooks,
   );
@@ -4330,8 +4530,12 @@ export function buildTestCancellation({ record, issuedAt, now }) {
   });
 }
 
+function isSubmissionWait(seconds) {
+  return Number.isInteger(seconds) && seconds >= 0;
+}
+
 export async function waitForNextSubmission(seconds) {
-  if (!Number.isInteger(seconds) || seconds < 0) {
+  if (!isSubmissionWait(seconds)) {
     throw new Error(`AEAT returned an invalid submission wait: ${seconds}`);
   }
   if (seconds > 0) await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
@@ -4473,6 +4677,7 @@ async function main() {
       "full-invoice-changes",
       "credit-then-full-invoice",
       "refused-credit-replacement",
+      "refused-reissue-repair",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -4823,6 +5028,77 @@ async function main() {
       `AEAT refused-credit-replacement complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
     );
     if (!refusedCreditReplacementPassed(evidence)) process.exitCode = 1;
+    return;
+  }
+
+  if (mode === "refused-reissue-repair") {
+    process.stdout.write(
+      'AEAT refused-reissue-repair expectation: in cases (a) and (b) the receipt Correcto, its credit and the full invoice Incorrecto with 1112, then the full invoice\'s replacement (R4 "S") and the credit\'s replacement (R5 "S") Correcto. Each case is its own installation and chain, in the order receipt, credit, full invoice, R4 "S", R5 "S", each record chained to the one before it; the credit and the full invoice go in one request, every other record in a request of its own. Case (a) is a receipt (F2) of 9.00 at 10% dated today; then its credit (F2 of -9.00) and a full invoice (F1) of 9.00 to the recipient, both dated tomorrow; then an R4 "S" dated today replacing the full invoice with the same figures to the same recipient, rectified 0.00 + 0.00 and naming the full invoice\'s number and date; then an R5 "S" dated today replacing the credit with its same negative figures, rectified 0.00 + 0.00 and naming the credit\'s number and date. Case (b) is the same from a receipt of 12.00 at 10% and 21% dated yesterday, with the credit, the full invoice and both replacements carrying FechaOperacion yesterday. The credit and the full invoice are dated tomorrow so AEAT refuses them as dated in the future, as a box whose clock ran ahead would see; the replacements ask whether AEAT accepts the fix Waitron plans for that. Exit 0 only when, in both cases, the receipt, the R4 "S" and the R5 "S" are each Correcto and their lookups find each once, Correcto, with the hash sent, the credit and the full invoice are each Incorrecto with 1112 and their lookups find nothing, and every request and lookup gets a readable answer. A receipt, credit or full invoice answered otherwise stops its case and the run exits 1; a credit or full invoice answered otherwise means its case did not test what it is for. Waitron\'s planned fix offers the credit\'s replacement only once AEAT holds the full invoice, answered Correcto or AceptadoConErrores: so an R4 "S" answered AceptadoConErrores still lets its case send the R5 "S", and the run exits 1; an R4 "S" answered any other way stops its case before the R5 "S", and the run exits 1. For an R4 "S" or an R5 "S" answered otherwise, read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. If the Madrid day changes within a case, or a request gets no readable answer (a reply whose TiempoEsperaEnvio is missing or not a whole number of seconds from 0 to 9999 counts as unreadable), no more records are sent at all. Test service only; results do not establish production behaviour.\n',
+    );
+    const probeOptions = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+      runId,
+    };
+    const identities = [
+      nif,
+      name,
+      probeOptions.systemNif,
+      probeOptions.systemName,
+      recipient.NIF,
+      recipient.NombreRazon,
+    ];
+    const evidence = await submitRefusedReissueRepairProbe(client, cabecera, probeOptions, {
+      rawExchange: () => ({ request: lastRawRequest, reply: lastRawReply }),
+      clearRawExchange: () => {
+        lastRawRequest = undefined;
+        lastRawReply = undefined;
+      },
+      report: (request, entries) => {
+        for (const [stage, entry] of entries) {
+          process.stdout.write(
+            `AEAT refused-reissue-repair ${stage} result: ${outageFlagEvidenceJson(refusedReissueRepairSummary(stage, entry), identities)}\n`,
+          );
+        }
+        process.stdout.write(
+          `AEAT refused-reissue-repair ${request.stages.join("+")}: ${outageFlagEvidenceJson(request, identities)}\n`,
+        );
+      },
+      reportConsulta: (stage, entry) => {
+        process.stdout.write(
+          `AEAT refused-reissue-repair ${stage} consulta: ${outageFlagEvidenceJson(entry, identities)}\n`,
+        );
+      },
+    });
+    for (const letter of ["A", "B"]) {
+      const refused = [`case${letter}Credit`, `case${letter}Invoice`].filter(
+        (stage) =>
+          evidence[stage]?.line !== undefined && evidence[stage].matchesExpectation !== true,
+      );
+      if (refused.length > 0) {
+        process.stdout.write(
+          `AEAT refused-reissue-repair case (${letter.toLowerCase()}) did not test what it is for: its ${refused.map((stage) => (stage.endsWith("Credit") ? "credit" : "full invoice")).join(" and ")} ${refused.length === 1 ? "was" : "were"} not answered Incorrecto with 1112\n`,
+        );
+      }
+      const replacement = evidence[`case${letter}InvoiceReplacement`];
+      if (
+        replacement?.line !== undefined &&
+        replacement.matchesExpectation !== true &&
+        evidence[`case${letter}CreditReplacement`]?.notSent !== undefined
+      ) {
+        process.stdout.write(
+          `AEAT refused-reissue-repair case (${letter.toLowerCase()}) stopped before the credit's replacement: AEAT answered the full invoice's replacement (R4 "S") ${replacement.line.EstadoRegistro}${replacement.line.CodigoErrorRegistro === undefined ? "" : ` with ${replacement.line.CodigoErrorRegistro}`}\n`,
+        );
+      }
+    }
+    process.stdout.write(
+      `AEAT refused-reissue-repair complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
+    );
+    if (!refusedReissueRepairPassed(evidence)) process.exitCode = 1;
     return;
   }
 
