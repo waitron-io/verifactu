@@ -1,26 +1,26 @@
 {
-  "checked": "2026-11-17",
+  "checked": "2026-12-02",
   "fingerprints": {
-    "aeat-technical-index": "1961d830d944be1bd1850d6003733749b14814d0d0f6c7f24d703ba9f46d96b7",
-    "aeat-faq-index": "2809aa3ee51ab90a194fae2630de1a931120cea7e0c5ee0275b3236561ba83de",
-    "aeat-faq-cuestiones-generales-conceptos-definiciones": "7c2fa132e355b00496e93fdff6f4f77b0ccdf1037eafb4d7c06b3f163b6b156b",
-    "aeat-faq-cuestiones-generales-ambitos-aplicacion": "3d45d0a328f73387eac44232071636274cb2aeb888da38bd50d4d609ddd10cce",
-    "aeat-faq-cuestiones-generales-cumplimiento-delegacion": "83ed480cd433ebbc9ed8edccd6c684e38e2cd350c02f7c692cefb5a9df76f19f",
-    "aeat-faq-caracteristicas-requisitos-sistemas-informaticos-facturacion-multiple": "6d3bc3d6c19a89bf8a778fe794eb6e1ff9dda43ee8e99a27043fb4488f6e6d0f",
-    "aeat-faq-caracteristicas-requisitos-sif-capacidad-remision-etc_": "2a0d6b161ec83212c0cb7c74eb14f961ea8c084fa5ed3877364dfee0387eff7b",
-    "aeat-faq-caracteristicas-requisitos-sif-integridad-inalterabilidad": "ffb072c2a8103e22e6691d2623476759375cbe24a7d318b85466348402e01465",
-    "aeat-faq-caracteristicas-requisitos-sif-trazabilidad": "8e9548b89e80474b0dbcfb135190d41bf23bd0290b774b782d915fd89b702f67",
-    "aeat-faq-caracteristicas-requisitos-sif-conservacion-accesibilidad-legibilidad": "ef4b40aa66b57fe9eb459ecaa6103bd921fc8ef59c9f23f31980851049a09aba",
-    "aeat-faq-caracteristicas-requisitos-sif-registro-eventos_": "acd965010467bf7188dbf9d6069ae02e90fba1fd498cc01ea5233b8189974ec7",
-    "aeat-faq-registros-facturacion-alta": "1fcc6e4124b765a932d27614f2746fac1bba2472942cc16345358d8403acae6a",
-    "aeat-faq-registros-facturacion-anulacion": "e97a5ca3004b7e6f0cd5436a7c85c7f703cfbf18c27b2cb345cb3549f6cb2b4d",
-    "aeat-faq-huella-hash": "8c8e953a120e79afe93a39ec16b7bf4f9b7dba159ef13b044545f28524ba0143",
-    "aeat-faq-firma": "34a89c1f789528ac135f818d350a78e896cb4db310d7e1a7116289f6412fe688",
-    "aeat-faq-certificacion-sistemas-informaticos-declaracion-responsable": "ad358d9bba4f7d0d0e0c3dc8d0ca1710e585e205d279cf5a7782365d728120ac",
-    "aeat-faq-sistemas-verifactu": "5bfa61145759e88f1d3bd50d064b7ff46155d603d4a63161714e541d66acbe8d",
-    "aeat-faq-posibilidad-remision-informacion-factura-parte-receptor": "825b6b4e2e999540639ff1de101656e87b75d957c30cad03d08dfdaf3376227d",
-    "aeat-faq-procedimientos-facturacion": "9a0093f26a456145e7e3b7f85440a3cea2abcf7bebfefde74c1ddc9cd39f4040",
-    "aeat-faq-colaboracion-social": "8cf057fa8c603682c3b91099ee48f2f6bff48d9f697bad663f7da08072c14ade",
+    "aeat-technical-index": "16b037478ed221b829ecb4a6fb8604064f4388590b2c2b7a9e7a0afb9404f362",
+    "aeat-faq-index": "be67108bd1a6998176a27298939b90cf5be5299d7531033f6d0b9073af60bcec",
+    "aeat-faq-cuestiones-generales-conceptos-definiciones": "4d6a6b57e69d62f8e8e8881e5d5199ba7a463b5c7eeeceb9e1c14c35b4b526bf",
+    "aeat-faq-cuestiones-generales-ambitos-aplicacion": "623ab05505857c89c1332e77d760891a2348b39c502a0858a4c4f77b5e138494",
+    "aeat-faq-cuestiones-generales-cumplimiento-delegacion": "0fc2b199f1a84b12ab4af2707185297a6ddf52b16e873e41f3b95b5928b33cb8",
+    "aeat-faq-caracteristicas-requisitos-sistemas-informaticos-facturacion-multiple": "49a508c93ec8b42755d7c7b90c06862fd9d44cb7c5264993379e9129a82c41c8",
+    "aeat-faq-caracteristicas-requisitos-sif-capacidad-remision-etc_": "82e6a4883f2f3ace13089f621dbc25bb0889d76c8cdbdb4b0de02753cd5ad079",
+    "aeat-faq-caracteristicas-requisitos-sif-integridad-inalterabilidad": "4da94919ba02e3cd59a83ca35eedd7610947ac1606ae7725b0cb1b3cd8beaa4c",
+    "aeat-faq-caracteristicas-requisitos-sif-trazabilidad": "d4558eea4ed8e716275667549a94978012df4473b3b9d56d797e1bd1f524ba5d",
+    "aeat-faq-caracteristicas-requisitos-sif-conservacion-accesibilidad-legibilidad": "3ff4597c0460cf5dbb4c8bcbfc2431e3dd2526d7879a99b7cd16c082a4c1209f",
+    "aeat-faq-caracteristicas-requisitos-sif-registro-eventos_": "b183e370d469fb8586bcb04bcf0d2faa2d482688d0e409159f7d08308e2c5f53",
+    "aeat-faq-registros-facturacion-alta": "98b81e68b5c7612a0ebaa5f0e30a1b38b7c8fca41ba4e51342b4225b8ada84cc",
+    "aeat-faq-registros-facturacion-anulacion": "32bc99c832aaa02fe6882ae571884890302127911ba20e2a5dc7886053b1735c",
+    "aeat-faq-huella-hash": "e0c963824c1da6ca012a74b171a2fee2492485457fdd569965ef1887d9c6cd28",
+    "aeat-faq-firma": "7a3e70c04be0bfeabe8881ef1140e33fa0454ce07ab576464a013f0f174b0d91",
+    "aeat-faq-certificacion-sistemas-informaticos-declaracion-responsable": "38effca8a2ceb38b5ed429cc57fd4eb18506ff3a65dcc6b73899abd78def54af",
+    "aeat-faq-sistemas-verifactu": "167844322c7e98117ed076d53a83d6f33733485225943e401bed2dbd63448674",
+    "aeat-faq-posibilidad-remision-informacion-factura-parte-receptor": "4be06ff91561ec3eed9929ca281136a6de95f17032a34d07e33ce7dcf4cc9688",
+    "aeat-faq-procedimientos-facturacion": "81c955928af7f4233e959a12b57f44c257c149abe4e31c712339e5d87f90501f",
+    "aeat-faq-colaboracion-social": "c27123e0a7c4cb0bbfa2feb2c138d70911f92053d7a0c4a790a338295c5e32a6",
     "aeat-developer-faq": "73906dc8afbbb9da35f6cb489980352b42aed66d48828fd62a00168883c09d5e",
     "aeat-service-spec": "b3570f6a308ce98a5f52001a0dc427310ad6cf7bccd60a9ee98720a59e553c02",
     "aeat-hash-spec": "f4334c254bb875b417247b54315199f89d75a8c4814dfd1e86efec562653d7de",
@@ -47,103 +47,103 @@
   },
   "archives": {
     "aeat-technical-index": {
-      "path": "archive/aeat-technical-index/1961d830d944be1bd1850d6003733749b14814d0d0f6c7f24d703ba9f46d96b7.txt",
-      "sha256": "1961d830d944be1bd1850d6003733749b14814d0d0f6c7f24d703ba9f46d96b7",
+      "path": "archive/aeat-technical-index/16b037478ed221b829ecb4a6fb8604064f4388590b2c2b7a9e7a0afb9404f362.txt",
+      "sha256": "16b037478ed221b829ecb4a6fb8604064f4388590b2c2b7a9e7a0afb9404f362",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/informacion-tecnica.html"
     },
     "aeat-faq-index": {
-      "path": "archive/aeat-faq-index/2809aa3ee51ab90a194fae2630de1a931120cea7e0c5ee0275b3236561ba83de.txt",
-      "sha256": "2809aa3ee51ab90a194fae2630de1a931120cea7e0c5ee0275b3236561ba83de",
+      "path": "archive/aeat-faq-index/be67108bd1a6998176a27298939b90cf5be5299d7531033f6d0b9073af60bcec.txt",
+      "sha256": "be67108bd1a6998176a27298939b90cf5be5299d7531033f6d0b9073af60bcec",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes.html"
     },
     "aeat-faq-cuestiones-generales-conceptos-definiciones": {
-      "path": "archive/aeat-faq-cuestiones-generales-conceptos-definiciones/7c2fa132e355b00496e93fdff6f4f77b0ccdf1037eafb4d7c06b3f163b6b156b.txt",
-      "sha256": "7c2fa132e355b00496e93fdff6f4f77b0ccdf1037eafb4d7c06b3f163b6b156b",
+      "path": "archive/aeat-faq-cuestiones-generales-conceptos-definiciones/4d6a6b57e69d62f8e8e8881e5d5199ba7a463b5c7eeeceb9e1c14c35b4b526bf.txt",
+      "sha256": "4d6a6b57e69d62f8e8e8881e5d5199ba7a463b5c7eeeceb9e1c14c35b4b526bf",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/cuestiones-generales-conceptos-definiciones.html"
     },
     "aeat-faq-cuestiones-generales-ambitos-aplicacion": {
-      "path": "archive/aeat-faq-cuestiones-generales-ambitos-aplicacion/3d45d0a328f73387eac44232071636274cb2aeb888da38bd50d4d609ddd10cce.txt",
-      "sha256": "3d45d0a328f73387eac44232071636274cb2aeb888da38bd50d4d609ddd10cce",
+      "path": "archive/aeat-faq-cuestiones-generales-ambitos-aplicacion/623ab05505857c89c1332e77d760891a2348b39c502a0858a4c4f77b5e138494.txt",
+      "sha256": "623ab05505857c89c1332e77d760891a2348b39c502a0858a4c4f77b5e138494",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/cuestiones-generales-ambitos-aplicacion.html"
     },
     "aeat-faq-cuestiones-generales-cumplimiento-delegacion": {
-      "path": "archive/aeat-faq-cuestiones-generales-cumplimiento-delegacion/83ed480cd433ebbc9ed8edccd6c684e38e2cd350c02f7c692cefb5a9df76f19f.txt",
-      "sha256": "83ed480cd433ebbc9ed8edccd6c684e38e2cd350c02f7c692cefb5a9df76f19f",
+      "path": "archive/aeat-faq-cuestiones-generales-cumplimiento-delegacion/0fc2b199f1a84b12ab4af2707185297a6ddf52b16e873e41f3b95b5928b33cb8.txt",
+      "sha256": "0fc2b199f1a84b12ab4af2707185297a6ddf52b16e873e41f3b95b5928b33cb8",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/cuestiones-generales-cumplimiento-delegacion.html"
     },
     "aeat-faq-caracteristicas-requisitos-sistemas-informaticos-facturacion-multiple": {
-      "path": "archive/aeat-faq-caracteristicas-requisitos-sistemas-informaticos-facturacion-multiple/6d3bc3d6c19a89bf8a778fe794eb6e1ff9dda43ee8e99a27043fb4488f6e6d0f.txt",
-      "sha256": "6d3bc3d6c19a89bf8a778fe794eb6e1ff9dda43ee8e99a27043fb4488f6e6d0f",
+      "path": "archive/aeat-faq-caracteristicas-requisitos-sistemas-informaticos-facturacion-multiple/49a508c93ec8b42755d7c7b90c06862fd9d44cb7c5264993379e9129a82c41c8.txt",
+      "sha256": "49a508c93ec8b42755d7c7b90c06862fd9d44cb7c5264993379e9129a82c41c8",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/caracteristicas-requisitos-sistemas-informaticos-facturacion-multiple.html"
     },
     "aeat-faq-caracteristicas-requisitos-sif-capacidad-remision-etc_": {
-      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-capacidad-remision-etc_/2a0d6b161ec83212c0cb7c74eb14f961ea8c084fa5ed3877364dfee0387eff7b.txt",
-      "sha256": "2a0d6b161ec83212c0cb7c74eb14f961ea8c084fa5ed3877364dfee0387eff7b",
+      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-capacidad-remision-etc_/82e6a4883f2f3ace13089f621dbc25bb0889d76c8cdbdb4b0de02753cd5ad079.txt",
+      "sha256": "82e6a4883f2f3ace13089f621dbc25bb0889d76c8cdbdb4b0de02753cd5ad079",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/caracteristicas-requisitos-sif-capacidad-remision-etc_.html"
     },
     "aeat-faq-caracteristicas-requisitos-sif-integridad-inalterabilidad": {
-      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-integridad-inalterabilidad/ffb072c2a8103e22e6691d2623476759375cbe24a7d318b85466348402e01465.txt",
-      "sha256": "ffb072c2a8103e22e6691d2623476759375cbe24a7d318b85466348402e01465",
+      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-integridad-inalterabilidad/4da94919ba02e3cd59a83ca35eedd7610947ac1606ae7725b0cb1b3cd8beaa4c.txt",
+      "sha256": "4da94919ba02e3cd59a83ca35eedd7610947ac1606ae7725b0cb1b3cd8beaa4c",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/caracteristicas-requisitos-sif-integridad-inalterabilidad.html"
     },
     "aeat-faq-caracteristicas-requisitos-sif-trazabilidad": {
-      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-trazabilidad/8e9548b89e80474b0dbcfb135190d41bf23bd0290b774b782d915fd89b702f67.txt",
-      "sha256": "8e9548b89e80474b0dbcfb135190d41bf23bd0290b774b782d915fd89b702f67",
+      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-trazabilidad/d4558eea4ed8e716275667549a94978012df4473b3b9d56d797e1bd1f524ba5d.txt",
+      "sha256": "d4558eea4ed8e716275667549a94978012df4473b3b9d56d797e1bd1f524ba5d",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/caracteristicas-requisitos-sif-trazabilidad.html"
     },
     "aeat-faq-caracteristicas-requisitos-sif-conservacion-accesibilidad-legibilidad": {
-      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-conservacion-accesibilidad-legibilidad/ef4b40aa66b57fe9eb459ecaa6103bd921fc8ef59c9f23f31980851049a09aba.txt",
-      "sha256": "ef4b40aa66b57fe9eb459ecaa6103bd921fc8ef59c9f23f31980851049a09aba",
+      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-conservacion-accesibilidad-legibilidad/3ff4597c0460cf5dbb4c8bcbfc2431e3dd2526d7879a99b7cd16c082a4c1209f.txt",
+      "sha256": "3ff4597c0460cf5dbb4c8bcbfc2431e3dd2526d7879a99b7cd16c082a4c1209f",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/caracteristicas-requisitos-sif-conservacion-accesibilidad-legibilidad.html"
     },
     "aeat-faq-caracteristicas-requisitos-sif-registro-eventos_": {
-      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-registro-eventos_/acd965010467bf7188dbf9d6069ae02e90fba1fd498cc01ea5233b8189974ec7.txt",
-      "sha256": "acd965010467bf7188dbf9d6069ae02e90fba1fd498cc01ea5233b8189974ec7",
+      "path": "archive/aeat-faq-caracteristicas-requisitos-sif-registro-eventos_/b183e370d469fb8586bcb04bcf0d2faa2d482688d0e409159f7d08308e2c5f53.txt",
+      "sha256": "b183e370d469fb8586bcb04bcf0d2faa2d482688d0e409159f7d08308e2c5f53",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/caracteristicas-requisitos-sif-registro-eventos_.html"
     },
     "aeat-faq-registros-facturacion-alta": {
-      "path": "archive/aeat-faq-registros-facturacion-alta/1fcc6e4124b765a932d27614f2746fac1bba2472942cc16345358d8403acae6a.txt",
-      "sha256": "1fcc6e4124b765a932d27614f2746fac1bba2472942cc16345358d8403acae6a",
+      "path": "archive/aeat-faq-registros-facturacion-alta/98b81e68b5c7612a0ebaa5f0e30a1b38b7c8fca41ba4e51342b4225b8ada84cc.txt",
+      "sha256": "98b81e68b5c7612a0ebaa5f0e30a1b38b7c8fca41ba4e51342b4225b8ada84cc",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/registros-facturacion-alta.html"
     },
     "aeat-faq-registros-facturacion-anulacion": {
-      "path": "archive/aeat-faq-registros-facturacion-anulacion/e97a5ca3004b7e6f0cd5436a7c85c7f703cfbf18c27b2cb345cb3549f6cb2b4d.txt",
-      "sha256": "e97a5ca3004b7e6f0cd5436a7c85c7f703cfbf18c27b2cb345cb3549f6cb2b4d",
+      "path": "archive/aeat-faq-registros-facturacion-anulacion/32bc99c832aaa02fe6882ae571884890302127911ba20e2a5dc7886053b1735c.txt",
+      "sha256": "32bc99c832aaa02fe6882ae571884890302127911ba20e2a5dc7886053b1735c",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/registros-facturacion-anulacion.html"
     },
     "aeat-faq-huella-hash": {
-      "path": "archive/aeat-faq-huella-hash/8c8e953a120e79afe93a39ec16b7bf4f9b7dba159ef13b044545f28524ba0143.txt",
-      "sha256": "8c8e953a120e79afe93a39ec16b7bf4f9b7dba159ef13b044545f28524ba0143",
+      "path": "archive/aeat-faq-huella-hash/e0c963824c1da6ca012a74b171a2fee2492485457fdd569965ef1887d9c6cd28.txt",
+      "sha256": "e0c963824c1da6ca012a74b171a2fee2492485457fdd569965ef1887d9c6cd28",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/huella-hash.html"
     },
     "aeat-faq-firma": {
-      "path": "archive/aeat-faq-firma/34a89c1f789528ac135f818d350a78e896cb4db310d7e1a7116289f6412fe688.txt",
-      "sha256": "34a89c1f789528ac135f818d350a78e896cb4db310d7e1a7116289f6412fe688",
+      "path": "archive/aeat-faq-firma/7a3e70c04be0bfeabe8881ef1140e33fa0454ce07ab576464a013f0f174b0d91.txt",
+      "sha256": "7a3e70c04be0bfeabe8881ef1140e33fa0454ce07ab576464a013f0f174b0d91",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/firma.html"
     },
     "aeat-faq-certificacion-sistemas-informaticos-declaracion-responsable": {
-      "path": "archive/aeat-faq-certificacion-sistemas-informaticos-declaracion-responsable/ad358d9bba4f7d0d0e0c3dc8d0ca1710e585e205d279cf5a7782365d728120ac.txt",
-      "sha256": "ad358d9bba4f7d0d0e0c3dc8d0ca1710e585e205d279cf5a7782365d728120ac",
+      "path": "archive/aeat-faq-certificacion-sistemas-informaticos-declaracion-responsable/38effca8a2ceb38b5ed429cc57fd4eb18506ff3a65dcc6b73899abd78def54af.txt",
+      "sha256": "38effca8a2ceb38b5ed429cc57fd4eb18506ff3a65dcc6b73899abd78def54af",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/certificacion-sistemas-informaticos-declaracion-responsable.html"
     },
     "aeat-faq-sistemas-verifactu": {
-      "path": "archive/aeat-faq-sistemas-verifactu/5bfa61145759e88f1d3bd50d064b7ff46155d603d4a63161714e541d66acbe8d.txt",
-      "sha256": "5bfa61145759e88f1d3bd50d064b7ff46155d603d4a63161714e541d66acbe8d",
+      "path": "archive/aeat-faq-sistemas-verifactu/167844322c7e98117ed076d53a83d6f33733485225943e401bed2dbd63448674.txt",
+      "sha256": "167844322c7e98117ed076d53a83d6f33733485225943e401bed2dbd63448674",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/sistemas-verifactu.html"
     },
     "aeat-faq-posibilidad-remision-informacion-factura-parte-receptor": {
-      "path": "archive/aeat-faq-posibilidad-remision-informacion-factura-parte-receptor/825b6b4e2e999540639ff1de101656e87b75d957c30cad03d08dfdaf3376227d.txt",
-      "sha256": "825b6b4e2e999540639ff1de101656e87b75d957c30cad03d08dfdaf3376227d",
+      "path": "archive/aeat-faq-posibilidad-remision-informacion-factura-parte-receptor/4be06ff91561ec3eed9929ca281136a6de95f17032a34d07e33ce7dcf4cc9688.txt",
+      "sha256": "4be06ff91561ec3eed9929ca281136a6de95f17032a34d07e33ce7dcf4cc9688",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/posibilidad-remision-informacion-factura-parte-receptor.html"
     },
     "aeat-faq-procedimientos-facturacion": {
-      "path": "archive/aeat-faq-procedimientos-facturacion/9a0093f26a456145e7e3b7f85440a3cea2abcf7bebfefde74c1ddc9cd39f4040.txt",
-      "sha256": "9a0093f26a456145e7e3b7f85440a3cea2abcf7bebfefde74c1ddc9cd39f4040",
+      "path": "archive/aeat-faq-procedimientos-facturacion/81c955928af7f4233e959a12b57f44c257c149abe4e31c712339e5d87f90501f.txt",
+      "sha256": "81c955928af7f4233e959a12b57f44c257c149abe4e31c712339e5d87f90501f",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/procedimientos-facturacion.html"
     },
     "aeat-faq-colaboracion-social": {
-      "path": "archive/aeat-faq-colaboracion-social/8cf057fa8c603682c3b91099ee48f2f6bff48d9f697bad663f7da08072c14ade.txt",
-      "sha256": "8cf057fa8c603682c3b91099ee48f2f6bff48d9f697bad663f7da08072c14ade",
+      "path": "archive/aeat-faq-colaboracion-social/c27123e0a7c4cb0bbfa2feb2c138d70911f92053d7a0c4a790a338295c5e32a6.txt",
+      "sha256": "c27123e0a7c4cb0bbfa2feb2c138d70911f92053d7a0c4a790a338295c5e32a6",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/preguntas-frecuentes/colaboracion-social.html"
     },
     "aeat-developer-faq": {
