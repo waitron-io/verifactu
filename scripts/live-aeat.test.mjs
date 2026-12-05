@@ -8183,6 +8183,7 @@ const RESTATEMENT_CHAINS = [
   ["G", ["caseGReceipt", "caseGRestatement"]],
   ["I", ["caseIReceipt", "caseIReplacement", "caseIRestatement"]],
   ["H", ["caseHReceipt", "caseHRestatement"]],
+  ["J", ["caseJReceipt", "caseJRestatement", "caseJReplacement", "caseJRefund"]],
 ];
 const RESTATEMENT_STAGES = RESTATEMENT_CHAINS.flatMap(([, stages]) => stages);
 const RESTATEMENT_VERDICT_STAGES = RESTATEMENT_STAGES.filter((stage) => !stage.startsWith("caseH"));
@@ -8331,6 +8332,33 @@ test("restatement-corrections builds each case's records with the restated and r
       ImporteRectificacion: rectified("8.18", "0.82"),
       names: [id("caseHReceipt")],
     },
+    caseJReceipt: { TipoFactura: "F2", lines: nine, CuotaTotal: "0.82", ImporteTotal: "9.00" },
+    caseJRestatement: {
+      TipoFactura: "R5",
+      TipoRectificativa: "S",
+      lines: six,
+      CuotaTotal: "0.55",
+      ImporteTotal: "6.00",
+      ImporteRectificacion: rectified("8.18", "0.82"),
+      names: [id("caseJReceipt")],
+    },
+    caseJReplacement: {
+      TipoFactura: "R5",
+      TipoRectificativa: "S",
+      lines: nine,
+      CuotaTotal: "0.82",
+      ImporteTotal: "9.00",
+      ImporteRectificacion: rectified("0.00", "0.00"),
+      names: [id("caseJReceipt")],
+    },
+    caseJRefund: {
+      TipoFactura: "R5",
+      TipoRectificativa: "I",
+      lines: [["10.00", "-0.91", "-0.09"]],
+      CuotaTotal: "-0.09",
+      ImporteTotal: "-1.00",
+      names: [id("caseJReplacement")],
+    },
   };
   assert.deepEqual(Object.keys(records), RESTATEMENT_STAGES);
   for (const stage of RESTATEMENT_STAGES) {
@@ -8358,6 +8386,10 @@ test("restatement-corrections builds each case's records with the restated and r
       caseIRestatement: "CI-RST-RS/20260927/12345-IS",
       caseHReceipt: "CI-RST-FS/20260927/12345-H",
       caseHRestatement: "CI-RST-RS/20260927/12345-HS",
+      caseJReceipt: "CI-RST-FS/20260927/12345-J",
+      caseJRestatement: "CI-RST-RS/20260927/12345-JS",
+      caseJReplacement: "CI-RST-RS/20260927/12345-JQ",
+      caseJRefund: "CI-RST-RS/20260927/12345-JI",
     },
   );
   const issued = {
@@ -8365,6 +8397,7 @@ test("restatement-corrections builds each case's records with the restated and r
     caseGReceipt: "26-09-2026",
     caseIReceipt: "28-09-2026",
     caseHReceipt: "28-09-2026",
+    caseJReceipt: "28-09-2026",
   };
   for (const stage of RESTATEMENT_STAGES) {
     assert.equal(
@@ -8398,7 +8431,8 @@ test("restatement-corrections builds each case's records with the restated and r
     const record = records[stage];
     if (!stage.startsWith("caseC")) assert.equal(record.Destinatarios, undefined, stage);
     assert.equal(record.Huella, computeHuella(record), stage);
-    const tomorrow = stage === "caseIReceipt" || stage === "caseHReceipt";
+    const tomorrow =
+      stage === "caseIReceipt" || stage === "caseHReceipt" || stage === "caseJReceipt";
     const clock = tomorrow ? new Date(decimalOptions.now.getTime() + DAY_MS) : decimalOptions.now;
     assert.deepEqual(
       validate(record, { now: clock }).filter(({ severity }) => severity === "error"),
@@ -8547,7 +8581,8 @@ test("restatement-corrections sends each record alone, in its chain, then looks 
   assert.equal(waits.length, RESTATEMENT_STAGES.length - 1);
   for (const [i, stage] of RESTATEMENT_STAGES.entries()) {
     assert.deepEqual(evidence[stage].record, requests[i][0], stage);
-    const refused = stage === "caseIReceipt" || stage === "caseHReceipt";
+    const refused =
+      stage === "caseIReceipt" || stage === "caseHReceipt" || stage === "caseJReceipt";
     assert.equal(evidence[stage].line.EstadoRegistro, refused ? "Incorrecto" : "Correcto", stage);
     if (refused) assert.equal(evidence[stage].line.CodigoErrorRegistro, 1112, stage);
     assert.equal(evidence.consulta[stage].matchesExpectation, true, stage);
@@ -8746,6 +8781,22 @@ test("restatement-corrections summarises each record's case, kind and expectatio
         "restatement to 6.00 naming the receipt dated tomorrow, rectified 8.18 + 0.82 (R5 S)",
         "reported only",
       ],
+      caseJReceipt: ["j", "receipt of 9.00 dated tomorrow (F2)", "Incorrecto 1112"],
+      caseJRestatement: [
+        "j",
+        "restatement to 6.00 naming the refused receipt, rectified 8.18 + 0.82 (R5 S)",
+        "Correcto",
+      ],
+      caseJReplacement: [
+        "j",
+        "replacement of the refused receipt, 9.00, rectified 0.00 + 0.00 (R5 S)",
+        "Correcto",
+      ],
+      caseJRefund: [
+        "j",
+        "correction of -1.00 by differences naming the replacement (R5 I)",
+        "Correcto",
+      ],
     },
   );
 });
@@ -8852,6 +8903,12 @@ test("restatement-corrections reports case C's and G's FechaOperacion answers an
       receiptRefused: false,
       caseHReceipt: { verdict: "unverified", reason: "no answer from AEAT was read" },
       caseHRestatement: { verdict: "unverified", reason: "no answer from AEAT was read" },
+    },
+    correctionAfterRestatedRefusedReceipt: {
+      caseJReceipt: { verdict: "unverified", reason: "no answer from AEAT was read" },
+      caseJRestatement: { verdict: "unverified", reason: "no answer from AEAT was read" },
+      caseJReplacement: { verdict: "unverified", reason: "no answer from AEAT was read" },
+      caseJRefund: { verdict: "unverified", reason: "no answer from AEAT was read" },
     },
   });
 });
@@ -8994,14 +9051,14 @@ for (const [refuse, status] of [
     const run = restatementCli(refuse);
     assert.equal(run.status, status, run.stderr + run.stdout);
     const lines = run.stdout.trim().split("\n");
-    assert.equal(lines.length, 1 + 17 * 3 + 2, run.stdout);
+    assert.equal(lines.length, 1 + 21 * 3 + 2, run.stdout);
     assert.match(
       lines[0],
-      /^AEAT restatement-corrections expectation: cases \(a\) to \(g\) every record Correcto; case \(i\) its receipt dated tomorrow Incorrecto with 1112 and both its R5 Correcto; case \(h\) reported only\. A restatement is a correction by substitution \(TipoRectificativa "S"\): it states the corrected invoice\. /,
+      /^AEAT restatement-corrections expectation: cases \(a\) to \(g\) every record Correcto; cases \(i\) and \(j\) their receipt dated tomorrow Incorrecto with 1112 and every R5 Correcto; case \(h\) reported only\. A restatement is a correction by substitution \(TipoRectificativa "S"\): it states the corrected invoice\. /,
     );
     assert.ok(
       lines[0].includes(
-        " Cases (c) and (g) show whether the test service accepts FechaOperacion on a restatement, and case (h) whether it accepts a restatement naming a refused receipt; the decisions line repeats their answers. Exit 0 only when every record of (a) to (g) and (i) is answered as stated and its lookup agrees (a record answered Correcto is found once, Correcto, with the hash sent; a refused record is not found), and every request and lookup, case (h)'s included, gets a readable answer; any other result exits 1 for the owner to read: for a required record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.",
+        " Cases (c) and (g) show whether the test service accepts FechaOperacion on a restatement, case (h) whether it accepts a restatement naming a refused receipt, and case (j) whether it accepts that restatement, then the receipt's replacement and a correction by differences naming the replacement, in that order; the decisions line repeats their answers. Exit 0 only when every record of (a) to (g), (i) and (j) is answered as stated and its lookup agrees (a record answered Correcto is found once, Correcto, with the hash sent; a refused record is not found), and every request and lookup, case (h)'s included, gets a readable answer; any other result exits 1 for the owner to read: for a required record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.",
       ),
       lines[0],
     );
@@ -9019,13 +9076,14 @@ for (const [refuse, status] of [
     ];
     for (const [i, summary] of summaries.entries()) {
       const stage = RESTATEMENT_STAGES[i];
-      const future = stage === "caseIReceipt" || stage === "caseHReceipt";
+      const future =
+        stage === "caseIReceipt" || stage === "caseHReceipt" || stage === "caseJReceipt";
       const refused = stage === refusedStage;
       assert.equal(summary.EstadoRegistro, future || refused ? "Incorrecto" : "Correcto", stage);
       if (future) assert.equal(summary.CodigoErrorRegistro, 1112, stage);
       if (refused) assert.equal(summary.CodigoErrorRegistro, 1100, stage);
     }
-    assert.equal(lines.filter((line) => / consulta: /.test(line)).length, 17);
+    assert.equal(lines.filter((line) => / consulta: /.test(line)).length, 21);
     const decisions = JSON.parse(
       lines.at(-2).replace("AEAT restatement-corrections decisions: ", ""),
     );
