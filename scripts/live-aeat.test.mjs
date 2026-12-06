@@ -8852,7 +8852,7 @@ test("restatement-corrections summarises each record's case, kind and expectatio
       ],
       caseKInvoice: [
         "k",
-        "full invoice of 12.10 at 21% to the customer, dated tomorrow (F1)",
+        "full invoice of 12.10 at 21% to the recipient dated tomorrow (F1)",
         "Incorrecto 1112",
       ],
       caseKRestatement: [
@@ -8966,7 +8966,7 @@ test("restatement-corrections passes only when every required record and its loo
   }
 });
 
-test("restatement-corrections reports case C's and G's FechaOperacion answers and case H's restatement naming a refused receipt", () => {
+test("restatement-corrections reports the decisions line's answers for cases C, G, H, J and K", () => {
   assert.deepEqual(live.restatementDecisions({}), {
     fechaOperacionOnRestatement: {
       caseCRestatement: { verdict: "unverified", reason: "no answer from AEAT was read" },
@@ -9137,7 +9137,7 @@ for (const [refuse, status] of [
     );
     assert.ok(
       lines[0].includes(
-        " Cases (c) and (g) show whether the test service accepts FechaOperacion on a restatement, case (h) whether it accepts a restatement naming a refused receipt, and case (j) whether it accepts that restatement, then the receipt's replacement and a correction by differences naming the replacement, in that order, and case (k) the same for a full invoice to a customer; the decisions line repeats their answers. Exit 0 only when every record of (a) to (g) and (i) to (k) is answered as stated and its lookup agrees (a record answered Correcto is found once, Correcto, with the hash sent; a refused record is not found), and every request and lookup, case (h)'s included, gets a readable answer; any other result exits 1 for the owner to read: for a required record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.",
+        " Cases (c) and (g) show whether the test service accepts FechaOperacion on a restatement, case (h) whether it accepts a restatement naming a refused receipt, and case (j) whether it accepts that restatement, then the receipt's replacement and a correction by differences naming the replacement, in that order, and case (k) the same for a full invoice to a recipient; the decisions line repeats their answers. Exit 0 only when every record of (a) to (g) and (i) to (k) is answered as stated and its lookup agrees (a record answered Correcto is found once, Correcto, with the hash sent; a refused record is not found), and every request and lookup, case (h)'s included, gets a readable answer; any other result exits 1 for the owner to read: for a required record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.",
       ),
       lines[0],
     );
