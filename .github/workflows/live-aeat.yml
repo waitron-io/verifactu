@@ -38,6 +38,7 @@ on:
           - replacement-after-credit
           - canje
           - restatement-corrections
+          - advance-back-out
           - full-invoice-changes
           - credit-then-full-invoice
           - refused-credit-replacement

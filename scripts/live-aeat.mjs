@@ -1746,6 +1746,285 @@ export function submitRestatementProbe(client, cabecera, options, hooks) {
   );
 }
 
+const TICKET_AT_TEN = [["10.00", "45.00", "4.50"]];
+const RESTATED_AT_TEN = [["10.00", "15.00", "1.50"]];
+const MIXED_TICKET = [
+  ["10.00", "-27.27", "-2.73"],
+  ["21.00", "66.12", "13.88"],
+];
+
+const BACK_OUT_STAGES = {
+  caseADeposit: {
+    record: "deposit receipt of 22.00 (F2)",
+    end: "AD",
+    type: "F2",
+    lines: [["10.00", "20.00", "2.00"]],
+  },
+  caseATicket: {
+    record: "table's ticket of 49.50, the deposit taken off (F2)",
+    end: "AT",
+    type: "F2",
+    lines: TICKET_AT_TEN,
+  },
+  caseABackOut: {
+    record: "deposit backed out, -22.00 by differences naming the deposit (R5 I)",
+    end: "AI",
+    type: "R5",
+    names: "caseADeposit",
+    lines: [["10.00", "-20.00", "-2.00"]],
+  },
+  caseARestatement: {
+    record: "ticket restated to 16.50 naming the ticket, rectified 45.00 + 4.50 (R5 S)",
+    end: "AS",
+    type: "R5",
+    names: "caseATicket",
+    lines: RESTATED_AT_TEN,
+    rectified: ["45.00", "4.50"],
+  },
+  caseBTicket: {
+    record: "table's ticket of 20.00 after a 100.00 deposit (F2)",
+    end: "BT",
+    type: "F2",
+    lines: [["10.00", "18.18", "1.82"]],
+  },
+  caseBRestatement: {
+    record: "ticket restated upwards to 90.00 naming the ticket, rectified 18.18 + 1.82 (R5 S)",
+    end: "BS",
+    type: "R5",
+    names: "caseBTicket",
+    lines: [["10.00", "81.82", "8.18"]],
+    rectified: ["18.18", "1.82"],
+  },
+  caseCTicket: { record: "ticket of 49.50 (F2)", end: "CT", type: "F2", lines: TICKET_AT_TEN },
+  caseCToZero: {
+    record: "correction of -49.50 by differences naming the ticket (R5 I)",
+    end: "CI",
+    type: "R5",
+    names: "caseCTicket",
+    lines: [["10.00", "-45.00", "-4.50"]],
+  },
+  caseCUpwards: {
+    record: "correction of +16.50 by differences naming the ticket, after it went to zero (R5 I)",
+    end: "CP",
+    type: "R5",
+    names: "caseCTicket",
+    lines: RESTATED_AT_TEN,
+  },
+  caseDTicket: {
+    record: "ticket of 50.00, 10% -27.27 - 2.73 and 21% 66.12 + 13.88 (F2)",
+    end: "DT",
+    type: "F2",
+    lines: MIXED_TICKET,
+  },
+  caseDRestatement: {
+    record:
+      "ticket restated to 40.00, 10% 18.18 + 1.82 and 21% 16.53 + 3.47, naming the ticket, rectified 38.85 + 11.15 (R5 S)",
+    end: "DS",
+    type: "R5",
+    names: "caseDTicket",
+    lines: [
+      ["10.00", "18.18", "1.82"],
+      ["21.00", "16.53", "3.47"],
+    ],
+    rectified: ["38.85", "11.15"],
+  },
+  caseETicket: { record: "ticket of 49.50 (F2)", end: "ET", type: "F2", lines: TICKET_AT_TEN },
+  caseEToZero: {
+    record: "correction of -49.50 by differences naming the ticket (R5 I)",
+    end: "EI",
+    type: "R5",
+    names: "caseETicket",
+    lines: [["10.00", "-45.00", "-4.50"]],
+  },
+  caseEZero: {
+    record: "correction of 0.00 by differences, 10% 0.00 + 0.00, naming the ticket (R5 I)",
+    end: "EZ",
+    type: "R5",
+    names: "caseETicket",
+    lines: [["10.00", "0.00", "0.00"]],
+    state: null,
+  },
+  caseEOpposite: {
+    record:
+      "correction of 0.00 by differences, 10% +45.45 + 4.55 and 21% -41.32 - 8.68, naming the ticket (R5 I)",
+    end: "EO",
+    type: "R5",
+    names: "caseETicket",
+    lines: [
+      ["10.00", "45.45", "4.55"],
+      ["21.00", "-41.32", "-8.68"],
+    ],
+    state: null,
+  },
+  caseFInvoice: {
+    record: "deposit as a full invoice of 22.00 to the recipient (F1)",
+    end: "FF",
+    type: "F1",
+    lines: [["10.00", "20.00", "2.00"]],
+  },
+  caseFCredit: {
+    record:
+      "deposit backed out, -22.00 by differences naming the full invoice, to the recipient (R4 I)",
+    end: "FC",
+    type: "R4",
+    names: "caseFInvoice",
+    lines: [["10.00", "-20.00", "-2.00"]],
+  },
+  caseGTicket: {
+    record: "ticket of 50.00, 10% -27.27 - 2.73 and 21% 66.12 + 13.88 (F2)",
+    end: "GT",
+    type: "F2",
+    lines: MIXED_TICKET,
+  },
+  caseGFirst: {
+    record: "correction of -50.00 by differences at 21%, -41.32 - 8.68, naming the ticket (R5 I)",
+    end: "GI",
+    type: "R5",
+    names: "caseGTicket",
+    lines: [["21.00", "-41.32", "-8.68"]],
+  },
+  caseGSecond: {
+    record:
+      "correction of +40.00 by differences, 10% +45.45 + 4.55 and 21% -8.27 - 1.73, naming the ticket (R5 I)",
+    end: "GP",
+    type: "R5",
+    names: "caseGTicket",
+    lines: [
+      ["10.00", "45.45", "4.55"],
+      ["21.00", "-8.27", "-1.73"],
+    ],
+  },
+  caseHInvoice: {
+    record: "table's ticket as a full invoice of 20.00 to the recipient (F1)",
+    end: "HF",
+    type: "F1",
+    lines: [["10.00", "18.18", "1.82"]],
+  },
+  caseHUpwards: {
+    record: "correction of +70.00 by differences naming the full invoice, to the recipient (R1 I)",
+    end: "HP",
+    type: "R1",
+    names: "caseHInvoice",
+    lines: [["10.00", "63.64", "6.36"]],
+  },
+};
+
+const BACK_OUT_CASES = [
+  [["caseADeposit"], ["caseATicket"], ["caseABackOut"], ["caseARestatement"]],
+  [["caseBTicket"], ["caseBRestatement"]],
+  [["caseCTicket"], ["caseCToZero"], ["caseCUpwards"]],
+  [["caseDTicket"], ["caseDRestatement"]],
+  [["caseETicket"], ["caseEToZero"], ["caseEZero"], ["caseEOpposite"]],
+  [["caseFInvoice"], ["caseFCredit"]],
+  [["caseGTicket"], ["caseGFirst"], ["caseGSecond"]],
+  [["caseHInvoice"], ["caseHUpwards"]],
+];
+
+const BACK_OUT_SERIES = { F2: "FS", F1: "FF", R5: "RS", R4: "R4", R1: "RF" };
+
+export function buildBackOutProbeRecords(options, stages, now, chain = []) {
+  const base = buildTestRecord({ ...options, now });
+  const built = [...chain];
+  const serialOf = (stage) =>
+    `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-ABO-${BACK_OUT_SERIES[BACK_OUT_STAGES[stage].type]}/`)}-${BACK_OUT_STAGES[stage].end}`;
+  for (const stage of stages) {
+    const spec = BACK_OUT_STAGES[stage];
+    const letter = stage[4];
+    assertChainDay(built, now, 0, letter);
+    built.push(
+      chainedProbeRecord(base, {
+        serial: serialOf(stage),
+        issueDate: madridDayFrom(now, 0),
+        reference: `CI-ABO-${options.runId}-${spec.end}`,
+        type: spec.type,
+        named: namedRecord(built, stage, spec.names, serialOf),
+        rectified: spec.rectified,
+        description: `Advance back-out probe: case ${letter} ${stage.slice(5)}`,
+        lines: spec.lines,
+        previous: built.at(-1),
+        generatedAt: now,
+        installation: `CI-ABO-${options.runId}-${letter}`,
+      }),
+    );
+  }
+  return built.slice(chain.length);
+}
+
+function backOutExpected(stage) {
+  const { state = "Correcto" } = BACK_OUT_STAGES[stage];
+  if (state === null) return undefined;
+  return { state, text: state };
+}
+
+export function backOutSummary(stage, entry) {
+  return {
+    case: stage[4],
+    record: BACK_OUT_STAGES[stage].record,
+    expected: backOutExpected(stage)?.text ?? "reported only",
+    ...answerSummary(entry),
+  };
+}
+
+export function backOutPassed(evidence) {
+  return (
+    !evidence.incomplete &&
+    Object.keys(BACK_OUT_STAGES)
+      .filter((stage) => backOutExpected(stage) !== undefined)
+      .every(
+        (stage) =>
+          evidence[stage]?.matchesExpectation === true &&
+          evidence.consulta?.[stage]?.matchesExpectation === true,
+      )
+  );
+}
+
+function lookupSummary(entry, sent) {
+  if (entry === undefined) return { verdict: "not looked up" };
+  const reason = entry.error ?? entry.unanswered;
+  if (reason !== undefined) return { verdict: "unanswered", reason };
+  if (entry.ResultadoConsulta === "SinDatos") return { foundOnce: false };
+  return {
+    foundOnce: true,
+    EstadoRegistro: entry.EstadoRegistro,
+    ...(entry.CodigoErrorRegistro === undefined
+      ? {}
+      : { CodigoErrorRegistro: entry.CodigoErrorRegistro }),
+    sameHashAsSent: entry.Huella === sent?.Huella,
+  };
+}
+
+export function backOutDecisions(evidence) {
+  const verified = (stage) =>
+    evidence[stage]?.matchesExpectation === true &&
+    evidence.consulta?.[stage]?.matchesExpectation === true;
+  const answers = (stages) =>
+    Object.fromEntries(
+      stages.map((stage) => [
+        stage,
+        {
+          ...answerSummary(evidence[stage] ?? {}),
+          lookup: lookupSummary(evidence.consulta?.[stage], evidence[stage]?.record),
+        },
+      ]),
+    );
+  return {
+    zeroCorrectionsAfterCorrectionToZero: {
+      ticketAndCorrectionToZeroVerified: verified("caseETicket") && verified("caseEToZero"),
+      ...answers(["caseEZero", "caseEOpposite"]),
+    },
+  };
+}
+
+export function submitBackOutProbe(client, cabecera, options, hooks) {
+  return submitChainedProbe(
+    client,
+    cabecera,
+    options,
+    { cases: BACK_OUT_CASES, build: buildBackOutProbeRecords, expected: backOutExpected },
+    hooks,
+  );
+}
+
 const WHOLE_INVOICE = [
   ["10.00", "20.00", "2.00"],
   ["21.00", "10.00", "2.10"],
@@ -4744,6 +5023,7 @@ async function main() {
       "replacement-after-credit",
       "canje",
       "restatement-corrections",
+      "advance-back-out",
       "full-invoice-changes",
       "credit-then-full-invoice",
       "refused-credit-replacement",
@@ -4991,6 +5271,59 @@ async function main() {
       `AEAT restatement-corrections complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
     );
     if (!restatementPassed(evidence)) process.exitCode = 1;
+    return;
+  }
+
+  if (mode === "advance-back-out") {
+    process.stdout.write(
+      'AEAT advance-back-out expectation: cases A to D and F to H every record Correcto; case E\'s first two records Correcto and its two corrections of 0.00 reported only. Each case is its own installation and chain, one record per request, at 10% unless a rate is named; a receipt (F2), called a ticket below, or a full invoice (F1) comes first and each correction names the one stated. A is a deposit receipt of 22.00 (20.00 + 2.00) and the table\'s ticket of 49.50 (45.00 + 4.50), then the deposit backed out by an R5 "I" of -22.00 and the ticket restated by an R5 "S" to 16.50 (15.00 + 1.50), rectified 45.00 + 4.50. B is a ticket of 20.00 (18.18 + 1.82) restated upwards by an R5 "S" to 90.00 (81.82 + 8.18), rectified 18.18 + 1.82. C is a ticket of 49.50, an R5 "I" of -49.50, then an R5 "I" of +16.50 (15.00 + 1.50). D is a ticket of 50.00 holding a negative 10% line (-27.27 - 2.73) and 21% 66.12 + 13.88, restated by an R5 "S" to 40.00 (10% 18.18 + 1.82, 21% 16.53 + 3.47), rectified 38.85 + 11.15. E is a ticket of 49.50 and an R5 "I" of -49.50, then an R5 "I" of 0.00 (10% 0.00 + 0.00) and an R5 "I" of 0.00 (10% +45.45 + 4.55, 21% -41.32 - 8.68); the decisions line\'s ticketAndCorrectionToZeroVerified says whether the ticket and the R5 "I" of -49.50 were both Correcto and each found once by its lookup, Correcto, with the hash sent; it then repeats each 0.00 correction\'s answer and what its lookup found: whether it found the record once, its EstadoRegistro, and whether it holds the hash sent. F is a full invoice of 22.00 (20.00 + 2.00) to the recipient, then an R4 "I" of -22.00 to the same recipient. G is a ticket of 50.00 as in D, an R5 "I" of -50.00 at 21% (-41.32 - 8.68), then an R5 "I" of +40.00 (10% +45.45 + 4.55, 21% -8.27 - 1.73). H is a full invoice of 20.00 (18.18 + 1.82) to the recipient, then an R1 "I" of +70.00 (63.64 + 6.36) to the same recipient; the R1 "S" restated to 90.00 that follows once Waitron #5305 has landed is left out of this run. Exit 0 only when every required record is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, case E\'s included, gets a readable answer; any other result exits 1 for the owner to read: for a required record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.\n',
+    );
+    const probeOptions = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+      runId,
+    };
+    const identities = [
+      nif,
+      name,
+      probeOptions.systemNif,
+      probeOptions.systemName,
+      recipient.NIF,
+      recipient.NombreRazon,
+    ];
+    const evidence = await submitBackOutProbe(client, cabecera, probeOptions, {
+      rawExchange: () => ({ request: lastRawRequest, reply: lastRawReply }),
+      clearRawExchange: () => {
+        lastRawRequest = undefined;
+        lastRawReply = undefined;
+      },
+      report: (request, entries) => {
+        for (const [stage, entry] of entries) {
+          process.stdout.write(
+            `AEAT advance-back-out ${stage} result: ${outageFlagEvidenceJson(backOutSummary(stage, entry), identities)}\n`,
+          );
+        }
+        process.stdout.write(
+          `AEAT advance-back-out ${request.stages.join("+")}: ${outageFlagEvidenceJson(request, identities)}\n`,
+        );
+      },
+      reportConsulta: (stage, entry) => {
+        process.stdout.write(
+          `AEAT advance-back-out ${stage} consulta: ${outageFlagEvidenceJson(entry, identities)}\n`,
+        );
+      },
+    });
+    process.stdout.write(
+      `AEAT advance-back-out decisions: ${outageFlagEvidenceJson(backOutDecisions(evidence), identities)}\n`,
+    );
+    process.stdout.write(
+      `AEAT advance-back-out complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
+    );
+    if (!backOutPassed(evidence)) process.exitCode = 1;
     return;
   }
 
