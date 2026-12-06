@@ -1500,6 +1500,34 @@ const RESTATEMENT_STAGES = {
     names: "caseJReplacement",
     lines: [["10.00", "-0.91", "-0.09"]],
   },
+  caseKInvoice: {
+    record: "full invoice of 12.10 at 21% to the customer, dated tomorrow (F1)",
+    type: "F1",
+    day: 1,
+    lines: [["21.00", "10.00", "2.10"]],
+    state: "Incorrecto",
+    code: 1112,
+  },
+  caseKRestatement: {
+    record: "restatement to 6.05 naming the refused full invoice, rectified 10.00 + 2.10 (R1 S)",
+    type: "R1",
+    names: "caseKInvoice",
+    lines: [["21.00", "5.00", "1.05"]],
+    rectified: ["10.00", "2.10"],
+  },
+  caseKReplacement: {
+    record: "replacement of the refused full invoice, 12.10, rectified 0.00 + 0.00 (R4 S)",
+    type: "R4",
+    names: "caseKInvoice",
+    lines: [["21.00", "10.00", "2.10"]],
+    rectified: ["0.00", "0.00"],
+  },
+  caseKRefund: {
+    record: "correction of -1.21 by differences naming the replacement (R1 I)",
+    type: "R1",
+    names: "caseKReplacement",
+    lines: [["21.00", "-1.00", "-0.21"]],
+  },
 };
 
 const RESTATEMENT_CASES = [
@@ -1511,13 +1539,14 @@ const RESTATEMENT_CASES = [
   [["caseIReceipt"], ["caseIReplacement"], ["caseIRestatement"]],
   [["caseHReceipt"], ["caseHRestatement"]],
   [["caseJReceipt"], ["caseJRestatement"], ["caseJReplacement"], ["caseJRefund"]],
+  [["caseKInvoice"], ["caseKRestatement"], ["caseKReplacement"], ["caseKRefund"]],
 ];
 
 const RESTATEMENT_CHAIN_START = new Map(
   RESTATEMENT_CASES.flatMap((requests) => requests.flat().map((stage) => [stage, requests[0][0]])),
 );
 
-const RESTATEMENT_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF" };
+const RESTATEMENT_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF", R4: "RF" };
 
 function restatementSerialEnd(stage) {
   const kind = stage.slice(5);
@@ -1693,6 +1722,12 @@ export function restatementDecisions(evidence) {
       "caseJRestatement",
       "caseJReplacement",
       "caseJRefund",
+    ]),
+    correctionAfterRestatedRefusedFullInvoice: answers([
+      "caseKInvoice",
+      "caseKRestatement",
+      "caseKReplacement",
+      "caseKRefund",
     ]),
   };
 }
@@ -4908,7 +4943,7 @@ async function main() {
 
   if (mode === "restatement-corrections") {
     process.stdout.write(
-      'AEAT restatement-corrections expectation: cases (a) to (g) every record Correcto; cases (i) and (j) their receipt dated tomorrow Incorrecto with 1112 and every R5 Correcto; case (h) reported only. A restatement is a correction by substitution (TipoRectificativa "S"): it states the corrected invoice. Each case is its own installation and chain, one record per request; (b) and (e) continue (a)\'s chain. (a) is a receipt of 9.00 then an R5 "S" restating it to 6.00, ImporteRectificacion 8.18 + 0.82; (b) restates (a)\'s R5 to 3.00, rectified 5.45 + 0.55; (e) corrects (b)\'s R5 by differences, -3.00; (c) is a full invoice dated yesterday then its R1 "S" today, restated to 60.50 and carrying FechaOperacion; (d), the control, is a receipt then its R5 "I" to zero; (f) restates a receipt of two rates to its 10% rate alone, the 21% rate left out of Desglose and counted in ImporteRectificacion 8.45 + 1.18; (g) is a receipt dated yesterday then its R5 "S" today carrying FechaOperacion; (i) is a receipt AEAT refuses for its date, its replacement (R5 "S", rectified 0.00) and a restatement naming the replacement; (h) is a receipt dated tomorrow then a restatement naming it, with no replacement between, and the decisions line\'s receiptRefused says whether AEAT refused that receipt; (j) is a receipt AEAT refuses for its date, a restatement to 6.00 naming it, then its replacement (R5 "S", rectified 0.00) and a correction of -1.00 by differences naming the replacement. Cases (c) and (g) show whether the test service accepts FechaOperacion on a restatement, case (h) whether it accepts a restatement naming a refused receipt, and case (j) whether it accepts that restatement, then the receipt\'s replacement and a correction by differences naming the replacement, in that order; the decisions line repeats their answers. Exit 0 only when every record of (a) to (g), (i) and (j) is answered as stated and its lookup agrees (a record answered Correcto is found once, Correcto, with the hash sent; a refused record is not found), and every request and lookup, case (h)\'s included, gets a readable answer; any other result exits 1 for the owner to read: for a required record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.\n',
+      'AEAT restatement-corrections expectation: cases (a) to (g) every record Correcto; cases (i) and (j) their receipt dated tomorrow Incorrecto with 1112 and every R5 Correcto; case (k) its full invoice dated tomorrow Incorrecto with 1112 and its R1 and R4 Correcto; case (h) reported only. A restatement is a correction by substitution (TipoRectificativa "S"): it states the corrected invoice. Each case is its own installation and chain, one record per request; (b) and (e) continue (a)\'s chain. (a) is a receipt of 9.00 then an R5 "S" restating it to 6.00, ImporteRectificacion 8.18 + 0.82; (b) restates (a)\'s R5 to 3.00, rectified 5.45 + 0.55; (e) corrects (b)\'s R5 by differences, -3.00; (c) is a full invoice dated yesterday then its R1 "S" today, restated to 60.50 and carrying FechaOperacion; (d), the control, is a receipt then its R5 "I" to zero; (f) restates a receipt of two rates to its 10% rate alone, the 21% rate left out of Desglose and counted in ImporteRectificacion 8.45 + 1.18; (g) is a receipt dated yesterday then its R5 "S" today carrying FechaOperacion; (i) is a receipt AEAT refuses for its date, its replacement (R5 "S", rectified 0.00) and a restatement naming the replacement; (h) is a receipt dated tomorrow then a restatement naming it, with no replacement between, and the decisions line\'s receiptRefused says whether AEAT refused that receipt; (j) is a receipt AEAT refuses for its date, a restatement to 6.00 naming it, then its replacement (R5 "S", rectified 0.00) and a correction of -1.00 by differences naming the replacement; (k) is (j) for a full invoice to a customer: a full invoice of 12.10 at 21% AEAT refuses for its date, a restatement to 6.05 naming it (R1 "S", rectified 10.00 + 2.10), then its replacement (R4 "S", 12.10, rectified 0.00) and a correction of -1.21 by differences naming the replacement (R1 "I"), each to the same customer. Cases (c) and (g) show whether the test service accepts FechaOperacion on a restatement, case (h) whether it accepts a restatement naming a refused receipt, and case (j) whether it accepts that restatement, then the receipt\'s replacement and a correction by differences naming the replacement, in that order, and case (k) the same for a full invoice to a customer; the decisions line repeats their answers. Exit 0 only when every record of (a) to (g) and (i) to (k) is answered as stated and its lookup agrees (a record answered Correcto is found once, Correcto, with the hash sent; a refused record is not found), and every request and lookup, case (h)\'s included, gets a readable answer; any other result exits 1 for the owner to read: for a required record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
     const probeOptions = {
       nif,
