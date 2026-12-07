@@ -91,7 +91,7 @@ The `full-invoice-changes` mode sends the second customer as customer B in cases
 name "Second Customer SL". Cases B1, B3 and B4 send customer A's full invoice under
 `AEAT_TEST_RECIPIENT_NAME` with two neighbouring letters swapped, and case B4 sends its first
 restatement (its R1 "S") under that misspelt name too; the printed lines mask the misspelt name as
-they mask the registered one. Only a run of all its cases, or of `b6` alone, needs `AEAT_TEST_SECOND_CUSTOMER_NIF`, and it stops before sending anything if that
+they mask the registered one. Only a run of all its cases, or of case B6 alone, needs `AEAT_TEST_SECOND_CUSTOMER_NIF`, and it stops before sending anything if that
 secret is missing or fails the library's tax-number check (its form and control character; AEAT's
 census is not consulted). Such a run is also refused before anything is sent if
 `AEAT_TEST_SECOND_CUSTOMER_NIF` matches `AEAT_TEST_NIF` or `AEAT_TEST_RECIPIENT_NIF`, and a run of all

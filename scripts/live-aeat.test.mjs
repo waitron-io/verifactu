@@ -9403,7 +9403,7 @@ test("full-invoice-changes refuses to give customer B the same tax number as cus
     () =>
       live.buildFullInvoiceChangesProbeRecords(
         { ...ficOptions, otherRecipientNif: ficOptions.recipientNif },
-        ["caseB5Invoice"],
+        ["caseB5Reissue"],
         ficOptions.now,
       ),
     /customer B must have another tax number than customer A/,
@@ -9702,7 +9702,7 @@ async function fullInvoiceChangesRefusedBeforeSending(options, message) {
 }
 
 const CUSTOMER_B_REFUSAL =
-  "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a";
+  "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so a full invoice would be addressed to one of them; nothing was sent: give customer B another tax number, or run part-a";
 const UNMISSPELLABLE_REFUSAL =
   "Customer A's name (AEAT_TEST_RECIPIENT_NAME) has no two neighbouring different letters to swap, so cases B1, B3 and B4 cannot send it misspelt; nothing was sent: give customer A another name, or run part-a";
 
@@ -9998,7 +9998,7 @@ for (const [args, refuse, status, stages] of [
     );
     assert.ok(
       lines[0].includes(
-        "each case begins with a full invoice (F1) of 34.10 to customer A's tax number, 22.00 at 10% and 12.10 at 21%",
+        "each case but B6 begins with a full invoice (F1) of 34.10 to customer A's tax number, 22.00 at 10% and 12.10 at 21%",
       ),
       lines[0],
     );
@@ -10006,15 +10006,12 @@ for (const [args, refuse, status, stages] of [
       lines[0].includes(" A refusal of a reported-only record does not stop its case. "),
       lines[0],
     );
-    if (args[1] === "part-a") assert.doesNotMatch(lines[0], /\bB6\b/);
-    else {
-      assert.ok(
-        lines[0].includes(
-          '; (B6) the same as B5, but its full invoice and the reissue to customer B are 90.00, 109.09 + 10.91 at 10% and an opposite-sign group of -24.79 + -5.21 at 21% (an advance taken off), and its R4 "I" reverses both groups to zero. ',
-        ),
-        lines[0],
-      );
-    }
+    assert.ok(
+      lines[0].includes(
+        '; (B6) the same as B5, but its full invoice and the reissue to customer B are 90.00, 120.00 at 10% and an opposite-sign group of -30.00 at 21% (an advance taken off), and its R4 "I" reverses both groups to zero. ',
+      ),
+      lines[0],
+    );
     assert.match(lines[0], /Test service only; results do not establish production behaviour\.$/);
     const summaries = lines
       .filter((line) => / result: /.test(line))
