@@ -10006,7 +10006,15 @@ for (const [args, refuse, status, stages] of [
       lines[0].includes(" A refusal of a reported-only record does not stop its case. "),
       lines[0],
     );
-    assert.doesNotMatch(lines[0], /\bB6\b/);
+    if (args[1] === "part-a") assert.doesNotMatch(lines[0], /\bB6\b/);
+    else {
+      assert.ok(
+        lines[0].includes(
+          '; (B6) the same as B5, but its full invoice and the reissue to customer B are 90.00, 109.09 + 10.91 at 10% and an opposite-sign group of -24.79 + -5.21 at 21% (an advance taken off), and its R4 "I" reverses both groups to zero. ',
+        ),
+        lines[0],
+      );
+    }
     assert.match(lines[0], /Test service only; results do not establish production behaviour\.$/);
     const summaries = lines
       .filter((line) => / result: /.test(line))
