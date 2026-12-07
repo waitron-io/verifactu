@@ -51,6 +51,7 @@ on:
         options:
           - all
           - part-a
+          - b6
         default: all
         required: false
       excluded_regime:

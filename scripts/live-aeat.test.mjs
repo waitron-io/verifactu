@@ -9209,6 +9209,7 @@ const FIC_CHAINS = [
   ["B3", ["caseB3Invoice", "caseB3Restatement"]],
   ["B4", ["caseB4Invoice", "caseB4Restatement", "caseB4Renaming"]],
   ["B5", ["caseB5Invoice", "caseB5Credit", "caseB5Reissue"]],
+  ["B6", ["caseB6Invoice", "caseB6Credit", "caseB6Reissue"]],
 ];
 const FIC_STAGES = FIC_CHAINS.flatMap(([, stages]) => stages);
 const FIC_PART_A_STAGES = FIC_CHAINS.filter(([name]) => name.startsWith("A")).flatMap(
@@ -9247,6 +9248,15 @@ test("full-invoice-changes builds each case's records with the figures, the rect
   const misspelt = [{ NombreRazon: "Clienet Uno", NIF: "11111111H" }];
   const customerB = [{ NombreRazon: "Second Customer SL", NIF: "B99999997" }];
   const invoice = { TipoFactura: "F1", lines: whole, CuotaTotal: "4.10", ImporteTotal: "34.10" };
+  const advanceOff = {
+    TipoFactura: "F1",
+    lines: [
+      ["10.00", "109.09", "10.91"],
+      ["21.00", "-24.79", "-5.21"],
+    ],
+    CuotaTotal: "5.70",
+    ImporteTotal: "90.00",
+  };
   const toZero = (type, stage) => ({
     TipoFactura: type,
     TipoRectificativa: "I",
@@ -9333,6 +9343,19 @@ test("full-invoice-changes builds each case's records with the figures, the rect
     caseB5Invoice: invoice,
     caseB5Credit: toZero("R4", "caseB5Invoice"),
     caseB5Reissue: { ...invoice, customer: customerB, FechaOperacion: "26-09-2026" },
+    caseB6Invoice: advanceOff,
+    caseB6Credit: {
+      TipoFactura: "R4",
+      TipoRectificativa: "I",
+      lines: [
+        ["10.00", "-109.09", "-10.91"],
+        ["21.00", "24.79", "5.21"],
+      ],
+      CuotaTotal: "-5.70",
+      ImporteTotal: "-90.00",
+      names: id("caseB6Invoice"),
+    },
+    caseB6Reissue: { ...advanceOff, customer: customerB, FechaOperacion: "26-09-2026" },
   };
   assert.deepEqual(Object.keys(records), FIC_STAGES);
   for (const stage of FIC_STAGES) {
@@ -9638,6 +9661,18 @@ test("full-invoice-changes summarises each record's case, kind and expectation",
       caseB5Credit: toZero("R4"),
       caseB5Reissue: [
         "full invoice to customer B of 34.10, carrying FechaOperacion yesterday (F1)",
+        "Correcto",
+      ],
+      caseB6Invoice: [
+        "full invoice to customer A of 90.00, 120.00 at 10% (dishes) and an opposite-sign group of -30.00 at 21% (an advance taken off) (F1)",
+        "Correcto",
+      ],
+      caseB6Credit: [
+        "credit to zero by differences naming the full invoice, -120.00 at 10% and +30.00 at 21% reversing the opposite-sign group, customer A as sent (R4 I)",
+        "Correcto",
+      ],
+      caseB6Reissue: [
+        "full invoice to customer B of 90.00, 120.00 at 10% and the opposite-sign group of -30.00 at 21%, carrying FechaOperacion yesterday (F1)",
         "Correcto",
       ],
     },
