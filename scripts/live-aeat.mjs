@@ -2049,6 +2049,10 @@ const MISSPELT_INVOICE = {
   state: null,
 };
 const SECOND_CUSTOMER = "Second Customer SL";
+const ADVANCE_OFF_INVOICE = [
+  ["10.00", "109.09", "10.91"],
+  ["21.00", "-24.79", "-5.21"],
+];
 
 function creditToZero(type, names) {
   return {
@@ -2141,6 +2145,30 @@ const FULL_INVOICE_CHANGE_STAGES = {
     operation: -1,
     customer: "B",
   },
+  caseB6Invoice: {
+    record:
+      "full invoice to customer A of 90.00, 120.00 at 10% (dishes) and an opposite-sign group of -30.00 at 21% (an advance taken off) (F1)",
+    type: "F1",
+    lines: ADVANCE_OFF_INVOICE,
+  },
+  caseB6Credit: {
+    record:
+      "credit to zero by differences naming the full invoice, -120.00 at 10% and +30.00 at 21% reversing the opposite-sign group, customer A as sent (R4 I)",
+    type: "R4",
+    names: "caseB6Invoice",
+    lines: [
+      ["10.00", "-109.09", "-10.91"],
+      ["21.00", "24.79", "5.21"],
+    ],
+  },
+  caseB6Reissue: {
+    record:
+      "full invoice to customer B of 90.00, 120.00 at 10% and the opposite-sign group of -30.00 at 21%, carrying FechaOperacion yesterday (F1)",
+    type: "F1",
+    lines: ADVANCE_OFF_INVOICE,
+    operation: -1,
+    customer: "B",
+  },
 };
 
 const FULL_INVOICE_CHANGE_CASES = [
@@ -2153,6 +2181,7 @@ const FULL_INVOICE_CHANGE_CASES = [
   ["B3", ["caseB3Invoice", "caseB3Restatement"]],
   ["B4", ["caseB4Invoice", "caseB4Restatement", "caseB4Renaming"]],
   ["B5", ["caseB5Invoice", "caseB5Credit", "caseB5Reissue"]],
+  ["B6", ["caseB6Invoice", "caseB6Credit", "caseB6Reissue"]],
 ];
 
 const FULL_INVOICE_CHANGE_SERIAL_ENDS = new Map(
@@ -2165,13 +2194,18 @@ const FULL_INVOICE_CHANGE_SERIES = { F1: "FF", R1: "R1", R4: "R4" };
 
 export function fullInvoiceChangesPart(argument) {
   if (argument === undefined || argument === "" || argument === "all") return "all";
-  if (argument === "part-a") return "part-a";
-  throw new Error(`Unknown full-invoice-changes cases ${argument}: use all or part-a`);
+  if (argument === "part-a" || argument === "b6") return argument;
+  throw new Error(`Unknown full-invoice-changes cases ${argument}: use all, part-a or b6`);
 }
 
 export function fullInvoiceChangesCases(part) {
-  return FULL_INVOICE_CHANGE_CASES.filter(([name]) => part === "all" || name.startsWith("A")).map(
-    ([, stages]) => stages.map((stage) => [stage]),
+  const runs = {
+    all: () => true,
+    "part-a": (name) => name.startsWith("A"),
+    b6: (name) => name === "B6",
+  };
+  return FULL_INVOICE_CHANGE_CASES.filter(([name]) => runs[part](name)).map(([, stages]) =>
+    stages.map((stage) => [stage]),
   );
 }
 
@@ -2205,7 +2239,10 @@ function customerBIsTaken(options) {
 }
 
 export function buildFullInvoiceChangesProbeRecords(options, stages, now, chain = []) {
-  if (stages.some((stage) => stage.startsWith("caseB5")) && customerBIsTaken(options)) {
+  if (
+    stages.some((stage) => FULL_INVOICE_CHANGE_STAGES[stage].customer === "B") &&
+    customerBIsTaken(options)
+  ) {
     throw new Error("customer B must have another tax number than customer A and the issuer");
   }
   const base = buildTestRecord({ ...options, now });
@@ -2316,7 +2353,7 @@ export async function submitFullInvoiceChangesProbe(client, cabecera, options, h
   );
   if (customers.has("B") && customerBIsTaken(options)) {
     throw new Error(
-      "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so case B5 would send a full invoice addressed to one of them; nothing was sent: give customer B another tax number, or run part-a",
+      "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so a full invoice would be addressed to one of them; nothing was sent: give customer B another tax number, or run part-a",
     );
   }
   if (customers.has("misspelt") && fullInvoiceChangesMisspeltName(options) === undefined) {
@@ -5178,7 +5215,7 @@ async function main() {
 
   if (mode === "full-invoice-changes") {
     process.stdout.write(
-      `AEAT full-invoice-changes expectation: every record Correcto${fullInvoicePart === "part-a" ? ", part A's cases alone" : " except B1, B3 and B4's full invoices and B4's R1 \"S\", which are reported only"}. Each case is its own installation and chain, one record per request, all dated today; each case begins with a full invoice (F1) of 34.10 to customer A's tax number, 22.00 at 10% and 12.10 at 21%, and every corrective names a customer and none is an R5. Part A cancels or splits an invoice: (A1) an R4 "I" to zero, customer A as sent; (A2) the same as an R1 "I"; (A3) an R1 "I" of one dish, -11.00, then an R4 "I" of the rest, -23.10, both naming the invoice; (A4) an R1 "S" restating it one dish lower, to 23.10, then an R4 "I" of -23.10 naming the R1 "S". Part B changes the customer. In B1, B3 and B4 the full invoice carries customer A's tax number under its registered name with two neighbouring letters swapped: (B1) then an R4 "S" with the same figures, rectified 30.00 + 4.10, under the registered name; (B2) the same with an unchanged full invoice and customer A as sent; (B3) an R1 "S" one dish lower under the registered name; (B4) an R1 "S" one dish lower still misspelt, then an R4 "S" naming it with its figures, rectified 20.00 + 3.10, under the registered name; (B5) an R4 "I" to zero, then a full invoice to customer B carrying FechaOperacion yesterday. A refusal of a reported-only record does not stop its case. Exit 0 only when every record with an expectation is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for a record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. If a record with an expectation is answered otherwise, nothing more in its case is sent, and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. A run of all cases refuses before sending anything if customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library's tax-number check, or is the issuer's or customer A's, or if customer A's name has no two neighbouring different letters to swap. Test service only; results do not establish production behaviour.\n`,
+      `AEAT full-invoice-changes expectation: every record Correcto${fullInvoicePart === "part-a" ? ", part A's cases alone" : fullInvoicePart === "b6" ? ", case B6 alone" : " except B1, B3 and B4's full invoices and B4's R1 \"S\", which are reported only"}. Each case is its own installation and chain, one record per request, all dated today; each case but B6 begins with a full invoice (F1) of 34.10 to customer A's tax number, 22.00 at 10% and 12.10 at 21%, and every corrective names a customer and none is an R5. Part A cancels or splits an invoice: (A1) an R4 "I" to zero, customer A as sent; (A2) the same as an R1 "I"; (A3) an R1 "I" of one dish, -11.00, then an R4 "I" of the rest, -23.10, both naming the invoice; (A4) an R1 "S" restating it one dish lower, to 23.10, then an R4 "I" of -23.10 naming the R1 "S". Part B changes the customer. In B1, B3 and B4 the full invoice carries customer A's tax number under its registered name with two neighbouring letters swapped: (B1) then an R4 "S" with the same figures, rectified 30.00 + 4.10, under the registered name; (B2) the same with an unchanged full invoice and customer A as sent; (B3) an R1 "S" one dish lower under the registered name; (B4) an R1 "S" one dish lower still misspelt, then an R4 "S" naming it with its figures, rectified 20.00 + 3.10, under the registered name; (B5) an R4 "I" to zero, then a full invoice to customer B carrying FechaOperacion yesterday; (B6) the same as B5, but its full invoice and the reissue to customer B are 90.00, 120.00 at 10% and an opposite-sign group of -30.00 at 21% (an advance taken off), and its R4 "I" reverses both groups to zero. A refusal of a reported-only record does not stop its case. Exit 0 only when every record with an expectation is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for a record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. If a record with an expectation is answered otherwise, nothing more in its case is sent, and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. A run of all cases, or of B6 alone, refuses before sending anything if customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library's tax-number check, or is the issuer's or customer A's; a run of all cases also refuses if customer A's name has no two neighbouring different letters to swap. Test service only; results do not establish production behaviour.\n`,
     );
     const probeOptions = {
       nif,
