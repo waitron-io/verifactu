@@ -378,3 +378,75 @@ test("a GitHub refusal reports GitHub's own reason", async () => {
   );
   assert.equal(result.error, "Error: HTTP 403: API rate limit exceeded for 192.0.2.1.");
 });
+
+test("GitHub requests carry no token when GITHUB_TOKEN is unset or empty", async (t) => {
+  const saved = process.env.GITHUB_TOKEN;
+  t.after(() => {
+    if (saved === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = saved;
+  });
+  const entry = {
+    id: "upstream",
+    kind: "github-head",
+    url: "https://api.github.com/repos/example/rules/commits/main",
+  };
+  for (const token of [undefined, ""]) {
+    if (token === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = token;
+    const sent = [];
+    await inspectSources([entry], {}, async (url, init) => {
+      sent.push(Object.hasOwn(init.headers, "Authorization"));
+      return response(JSON.stringify({ sha: "c".repeat(40) }));
+    });
+    assert.deepEqual(sent, [false], `GITHUB_TOKEN ${JSON.stringify(token)}`);
+  }
+});
+
+test("a refusal from the host a GitHub request was redirected to reports only its status", async () => {
+  const entry = {
+    id: "upstream",
+    kind: "github-head",
+    url: "https://api.github.com/repos/example/rules/commits/main",
+  };
+  const [result] = await inspectSources([entry], {}, async () => ({
+    ...response(JSON.stringify({ message: "codeload says something" }), 404),
+    url: "https://codeload.github.com/example/rules/legacy.tar.gz/main",
+  }));
+  assert.equal(result.error, "Error: HTTP 404");
+});
+
+test("GitHub's reason is reported as one short line with the token redacted", async (t) => {
+  const saved = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = "ghs_SECRETTOKENVALUE1234";
+  t.after(() => {
+    if (saved === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = saved;
+  });
+  const entry = {
+    id: "upstream",
+    kind: "github-head",
+    url: "https://api.github.com/repos/example/rules/commits/main",
+  };
+  const refusal = (message, status) => async () => response(JSON.stringify({ message }), status);
+
+  const [short] = await inspectSources(
+    [entry],
+    {},
+    refusal(
+      "Bad credentials\n\n# Injected heading\n  token ghs_SECRETTOKENVALUE1234 refused  ",
+      401,
+    ),
+  );
+  assert.equal(
+    short.error,
+    "Error: HTTP 401: Bad credentials # Injected heading token [redacted] refused",
+  );
+
+  // The token straddles the cap, so capping before redacting would leave its first part behind.
+  const [long] = await inspectSources(
+    [entry],
+    {},
+    refusal(`${"a".repeat(190)}ghs_SECRETTOKENVALUE1234\n# Heading\n${"y".repeat(5000)}`, 403),
+  );
+  assert.equal(long.error, `Error: HTTP 403: ${"a".repeat(190)}[redacted]…`);
+});

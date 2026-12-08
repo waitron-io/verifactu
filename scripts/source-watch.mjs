@@ -159,15 +159,24 @@ async function download(url, fetcher) {
   const response = await fetcher(url, { headers, signal: AbortSignal.timeout(30_000) });
   if (response.ok) return Buffer.from(await response.arrayBuffer());
   let reason = "";
-  if (github) {
+  // fetch follows redirects, so only a refusal that GitHub's API itself sent carries its message.
+  if (new URL(response.url || url).host === "api.github.com") {
     try {
       const { message } = JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8"));
-      if (typeof message === "string") reason = `: ${message}`;
+      if (typeof message === "string") reason = oneLine(message);
     } catch {
       // A body that is not GitHub's JSON error adds nothing to the status.
     }
   }
-  throw new Error(`HTTP ${response.status}${reason}`);
+  throw new Error(`HTTP ${response.status}${reason && `: ${reason}`}`);
+}
+
+// The reason is published in a public issue: one line, bounded, and never the token.
+function oneLine(message) {
+  const token = process.env.GITHUB_TOKEN;
+  const redacted = token ? message.replaceAll(token, "[redacted]") : message;
+  const line = redacted.replace(/\s+/g, " ").trim();
+  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
 }
 
 async function readSource(source, fetcher) {
