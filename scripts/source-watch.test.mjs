@@ -332,3 +332,49 @@ test("the seeded historical FAQ index reconstructs the original pinned fingerpri
     "8524695568ddb9b2bb6891f802a0f69544de12f8e3270551dd277917e27069fe",
   );
 });
+
+test("GitHub requests carry the workflow token and AEAT requests never do", async (t) => {
+  const saved = process.env.GITHUB_TOKEN;
+  process.env.GITHUB_TOKEN = "workflow-token";
+  t.after(() => {
+    if (saved === undefined) delete process.env.GITHUB_TOKEN;
+    else process.env.GITHUB_TOKEN = saved;
+  });
+  const { refreshSources } = await import("./source-watch.mjs");
+  const directory = await mkdtemp(join(tmpdir(), "source-watch-token-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { gzipSync } = await import("node:zlib");
+  const sha = "b".repeat(40);
+  const entries = [
+    { id: "aeat", kind: "binary", url: "https://sede.agenciatributaria.gob.es/schema.xsd" },
+    {
+      id: "upstream",
+      kind: "github-head",
+      url: "https://api.github.com/repos/example/rules/commits/main",
+    },
+  ];
+  const sent = {};
+  await refreshSources(entries, join(directory, "watch-baseline.json"), async (url, init) => {
+    sent[url] = init.headers.Authorization;
+    if (url.endsWith("/commits/main")) return response(JSON.stringify({ sha }));
+    if (url.includes("/tarball/")) return response(gzipSync(Buffer.alloc(16)));
+    return response("<xs:schema/>");
+  });
+  assert.deepEqual(sent, {
+    "https://sede.agenciatributaria.gob.es/schema.xsd": undefined,
+    "https://api.github.com/repos/example/rules/commits/main": "Bearer workflow-token",
+    [`https://api.github.com/repos/example/rules/tarball/${sha}`]: "Bearer workflow-token",
+  });
+});
+
+test("a GitHub refusal reports GitHub's own reason", async () => {
+  const entry = {
+    id: "upstream",
+    kind: "github-head",
+    url: "https://api.github.com/repos/example/rules/commits/main",
+  };
+  const [result] = await inspectSources([entry], {}, async () =>
+    response(JSON.stringify({ message: "API rate limit exceeded for 192.0.2.1." }), 403),
+  );
+  assert.equal(result.error, "Error: HTTP 403: API rate limit exceeded for 192.0.2.1.");
+});
