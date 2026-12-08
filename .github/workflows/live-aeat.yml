@@ -39,6 +39,7 @@ on:
           - canje
           - restatement-corrections
           - advance-back-out
+          - reopen-increases
           - full-invoice-changes
           - credit-then-full-invoice
           - refused-credit-replacement

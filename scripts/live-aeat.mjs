@@ -2025,6 +2025,169 @@ export function submitBackOutProbe(client, cabecera, options, hooks) {
   );
 }
 
+const RECEIPT_AT_TEN = [["10.00", "15.00", "1.50"]];
+const INVOICE_AT_TWENTY_ONE = [["21.00", "100.00", "21.00"]];
+
+const REOPEN_INCREASE_STAGES = {
+  caseAReceipt: {
+    record: "receipt of 16.50, 15.00 + 1.50 at 10% (F2)",
+    end: "AR",
+    type: "F2",
+    lines: RECEIPT_AT_TEN,
+  },
+  caseARestatement: {
+    record:
+      "receipt restated upwards to 18.70, 17.00 + 1.70 at 10%, naming the receipt, rectified 15.00 + 1.50 (R5 S)",
+    end: "AS",
+    type: "R5",
+    names: "caseAReceipt",
+    lines: [["10.00", "17.00", "1.70"]],
+    rectified: ["15.00", "1.50"],
+  },
+  caseBReceipt: {
+    record: "receipt of 16.50, 15.00 + 1.50 at 10% (F2)",
+    end: "BR",
+    type: "F2",
+    lines: RECEIPT_AT_TEN,
+  },
+  caseBRestatement: {
+    record:
+      "receipt restated to 18.92 at a new rate, 10% 15.00 + 1.50 and 21% 2.00 + 0.42, naming the receipt, rectified 15.00 + 1.50 (R5 S)",
+    end: "BS",
+    type: "R5",
+    names: "caseBReceipt",
+    lines: [
+      ["10.00", "15.00", "1.50"],
+      ["21.00", "2.00", "0.42"],
+    ],
+    rectified: ["15.00", "1.50"],
+  },
+  caseCInvoice: {
+    record: "full invoice of 121.00, 100.00 + 21.00 at 21%, to the recipient (F1)",
+    end: "CF",
+    type: "F1",
+    lines: INVOICE_AT_TWENTY_ONE,
+  },
+  caseCRestatement: {
+    record:
+      "full invoice restated upwards to 145.20, 120.00 + 25.20 at 21%, naming the full invoice, rectified 100.00 + 21.00, to the recipient (R1 S)",
+    end: "CS",
+    type: "R1",
+    names: "caseCInvoice",
+    lines: [["21.00", "120.00", "25.20"]],
+    rectified: ["100.00", "21.00"],
+  },
+  caseDInvoice: {
+    record: "full invoice of 121.00, 100.00 + 21.00 at 21%, to the recipient (F1)",
+    end: "DF",
+    type: "F1",
+    lines: INVOICE_AT_TWENTY_ONE,
+  },
+  caseDRestatement: {
+    record:
+      "full invoice restated to 143.00 at a new rate, 21% 100.00 + 21.00 and 10% 20.00 + 2.00, naming the full invoice, rectified 100.00 + 21.00, to the recipient (R1 S)",
+    end: "DS",
+    type: "R1",
+    names: "caseDInvoice",
+    lines: [
+      ["21.00", "100.00", "21.00"],
+      ["10.00", "20.00", "2.00"],
+    ],
+    rectified: ["100.00", "21.00"],
+  },
+  caseEReceipt: {
+    record: "receipt of 11.06, 10.05 + 1.01 at 10% (F2)",
+    end: "ER",
+    type: "F2",
+    lines: [["10.00", "10.05", "1.01"]],
+  },
+  caseERestatement: {
+    record:
+      "receipt restated upwards to 14.41, 13.10 + 1.31 at 10%, naming the receipt, rectified 10.05 + 1.01 (R5 S)",
+    end: "ES",
+    type: "R5",
+    names: "caseEReceipt",
+    lines: [["10.00", "13.10", "1.31"]],
+    rectified: ["10.05", "1.01"],
+  },
+};
+
+const REOPEN_INCREASE_CASES = [
+  [["caseAReceipt"], ["caseARestatement"]],
+  [["caseBReceipt"], ["caseBRestatement"]],
+  [["caseCInvoice"], ["caseCRestatement"]],
+  [["caseDInvoice"], ["caseDRestatement"]],
+  [["caseEReceipt"], ["caseERestatement"]],
+];
+
+const REOPEN_INCREASE_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF" };
+
+export function buildReopenIncreaseProbeRecords(options, stages, now, chain = []) {
+  const base = buildTestRecord({ ...options, now });
+  const built = [...chain];
+  const serialOf = (stage) =>
+    `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-RIN-${REOPEN_INCREASE_SERIES[REOPEN_INCREASE_STAGES[stage].type]}/`)}-${REOPEN_INCREASE_STAGES[stage].end}`;
+  for (const stage of stages) {
+    const spec = REOPEN_INCREASE_STAGES[stage];
+    const letter = stage[4];
+    assertChainDay(built, now, 0, letter);
+    built.push(
+      chainedProbeRecord(base, {
+        serial: serialOf(stage),
+        issueDate: madridDayFrom(now, 0),
+        reference: `CI-RIN-${options.runId}-${spec.end}`,
+        type: spec.type,
+        named: namedRecord(built, stage, spec.names, serialOf),
+        rectified: spec.rectified,
+        description: `Reopen increase probe: case ${letter} ${stage.slice(5)}`,
+        lines: spec.lines,
+        previous: built.at(-1),
+        generatedAt: now,
+        installation: `CI-RIN-${options.runId}-${letter}`,
+      }),
+    );
+  }
+  return built.slice(chain.length);
+}
+
+function reopenIncreaseExpected() {
+  return { state: "Correcto", text: "Correcto" };
+}
+
+export function reopenIncreaseSummary(stage, entry) {
+  return {
+    case: stage[4],
+    record: REOPEN_INCREASE_STAGES[stage].record,
+    expected: "Correcto",
+    ...answerSummary(entry),
+  };
+}
+
+export function reopenIncreasePassed(evidence) {
+  return (
+    !evidence.incomplete &&
+    Object.keys(REOPEN_INCREASE_STAGES).every(
+      (stage) =>
+        evidence[stage]?.matchesExpectation === true &&
+        evidence.consulta?.[stage]?.matchesExpectation === true,
+    )
+  );
+}
+
+export function submitReopenIncreaseProbe(client, cabecera, options, hooks) {
+  return submitChainedProbe(
+    client,
+    cabecera,
+    options,
+    {
+      cases: REOPEN_INCREASE_CASES,
+      build: buildReopenIncreaseProbeRecords,
+      expected: reopenIncreaseExpected,
+    },
+    hooks,
+  );
+}
+
 const WHOLE_INVOICE = [
   ["10.00", "20.00", "2.00"],
   ["21.00", "10.00", "2.10"],
@@ -5061,6 +5224,7 @@ async function main() {
       "canje",
       "restatement-corrections",
       "advance-back-out",
+      "reopen-increases",
       "full-invoice-changes",
       "credit-then-full-invoice",
       "refused-credit-replacement",
@@ -5361,6 +5525,56 @@ async function main() {
       `AEAT advance-back-out complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
     );
     if (!backOutPassed(evidence)) process.exitCode = 1;
+    return;
+  }
+
+  if (mode === "reopen-increases") {
+    process.stdout.write(
+      'AEAT reopen-increases expectation: every record Correcto. A restatement is a correction by substitution (TipoRectificativa "S"): it states the corrected whole invoice in Desglose and ImporteTotal, and the figures of the version it replaces in ImporteRectificacion. Each case is its own installation and chain, one record per request, every record dated today; a receipt (F2) or a full invoice (F1) comes first and the restatement names it. A is a receipt of 16.50 (15.00 + 1.50 at 10%) restated upwards by an R5 "S" to 18.70 (17.00 + 1.70), rectified 15.00 + 1.50. B is a receipt of 16.50 (15.00 + 1.50 at 10%) restated by an R5 "S" adding a new rate, to 18.92 (10% 15.00 + 1.50, 21% 2.00 + 0.42), rectified 15.00 + 1.50. C is a full invoice of 121.00 (100.00 + 21.00 at 21%) to the recipient restated upwards by an R1 "S" to 145.20 (120.00 + 25.20), rectified 100.00 + 21.00, to the same recipient. D is a full invoice of 121.00 (100.00 + 21.00 at 21%) to the recipient restated by an R1 "S" adding a new rate, to 143.00 (21% 100.00 + 21.00, 10% 20.00 + 2.00), rectified 100.00 + 21.00, to the same recipient. E is a receipt of 11.06 (10.05 + 1.01 at 10%) restated upwards by an R5 "S" to 14.41 (13.10 + 1.31), rectified 10.05 + 1.01. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for a record answered otherwise, read its EstadoRegistro and CodigoErrorRegistro. Test service only; results do not establish production behaviour.\n',
+    );
+    const probeOptions = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+      runId,
+    };
+    const identities = [
+      nif,
+      name,
+      probeOptions.systemNif,
+      probeOptions.systemName,
+      recipient.NIF,
+      recipient.NombreRazon,
+    ];
+    const evidence = await submitReopenIncreaseProbe(client, cabecera, probeOptions, {
+      rawExchange: () => ({ request: lastRawRequest, reply: lastRawReply }),
+      clearRawExchange: () => {
+        lastRawRequest = undefined;
+        lastRawReply = undefined;
+      },
+      report: (request, entries) => {
+        for (const [stage, entry] of entries) {
+          process.stdout.write(
+            `AEAT reopen-increases ${stage} result: ${outageFlagEvidenceJson(reopenIncreaseSummary(stage, entry), identities)}\n`,
+          );
+        }
+        process.stdout.write(
+          `AEAT reopen-increases ${request.stages.join("+")}: ${outageFlagEvidenceJson(request, identities)}\n`,
+        );
+      },
+      reportConsulta: (stage, entry) => {
+        process.stdout.write(
+          `AEAT reopen-increases ${stage} consulta: ${outageFlagEvidenceJson(entry, identities)}\n`,
+        );
+      },
+    });
+    process.stdout.write(
+      `AEAT reopen-increases complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
+    );
+    if (!reopenIncreasePassed(evidence)) process.exitCode = 1;
     return;
   }
 
