@@ -40,6 +40,7 @@ on:
           - restatement-corrections
           - advance-back-out
           - reopen-increases
+          - one-cent-remainder
           - full-invoice-changes
           - credit-then-full-invoice
           - refused-credit-replacement
