@@ -2259,6 +2259,35 @@ const ONE_CENT_REMAINDER_STAGES = {
     state: "Incorrecto",
     unvalidated: true,
   },
+  caseEReceipt: {
+    record: "receipt of ten 1.00 lines, 10.00, 8.30 + 1.70 at 21% (F2)",
+    end: "ER",
+    type: "F2",
+    lines: [["21.00", "8.30", "1.70"]],
+  },
+  caseEGiveBack: {
+    record: "give-back of -9.76 by differences, -8.07 + -1.69 at 21%, naming the receipt (R5 I)",
+    end: "EG",
+    type: "R5",
+    names: "caseEReceipt",
+    lines: [["21.00", "-8.07", "-1.69"]],
+  },
+  caseECent: {
+    record: "give-back of -0.01 by differences, -0.01 + 0.00 at 21%, naming the receipt (R5 I)",
+    end: "EC",
+    type: "R5",
+    names: "caseEReceipt",
+    lines: [["21.00", "-0.01", "0.00"]],
+  },
+  caseERestatement: {
+    record:
+      "receipt restated to what is left, 0.23, 0.22 + 0.01 at 21%, naming the receipt, rectified 8.30 + 1.70 (R5 S)",
+    end: "ES",
+    type: "R5",
+    names: "caseEReceipt",
+    lines: [["21.00", "0.22", "0.01"]],
+    rectified: ["8.30", "1.70"],
+  },
 };
 
 const ONE_CENT_REMAINDER_CASES = [
@@ -2266,6 +2295,7 @@ const ONE_CENT_REMAINDER_CASES = [
   [["caseBReceipt"], ["caseBGiveBack"]],
   [["caseCReceipt"], ["caseCRestatement"]],
   [["caseDControl"]],
+  [["caseEReceipt"], ["caseEGiveBack"], ["caseECent"], ["caseERestatement"]],
 ];
 
 const ONE_CENT_REMAINDER_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF" };
@@ -5756,7 +5786,7 @@ async function main() {
 
   if (mode === "one-cent-remainder") {
     process.stdout.write(
-      'AEAT one-cent-remainder expectation: every record Correcto except the control (D), which is expected Incorrecto. Each case is its own installation and chain, one record per request, every record dated today. A is a full invoice of 37.00 (33.64 + 3.36 at 10%) to customer A, its R1 "I" by differences of -33.60 + -3.35 naming it, an R1 "I" crediting the rest, -0.04 + -0.01, naming it, then a new full invoice of 0.04 + 0.01 at 10% to customer B. B is a receipt of 0.31 (0.30 + 0.01 at 4%) and its R5 "I" by differences of -0.14 + 0.00 naming it. C is a receipt of 37.00 (33.64 + 3.36 at 10%) and an R5 "S" restating it to 0.04 + 0.01, rectified 33.64 + 3.36. D, the control, is a receipt of 0.05 + 0.00 at 10%, sent without the library\'s check, which refuses it: AEAT is expected to refuse it, as 0.05 at 10% rounds to 0.01 of VAT. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. The run refuses before sending anything if customer B\'s tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library\'s tax-number check, or is the issuer\'s or customer A\'s. Exit 0 only when every record but D is Correcto and its lookup finds it once, Correcto, with the hash sent, D is Incorrecto and its lookup does not find it, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
+      'AEAT one-cent-remainder expectation: every record Correcto except the control (D), which is expected Incorrecto. Each case is its own installation and chain, one record per request, every record dated today. A is a full invoice of 37.00 (33.64 + 3.36 at 10%) to customer A, its R1 "I" by differences of -33.60 + -3.35 naming it, an R1 "I" crediting the rest, -0.04 + -0.01, naming it, then a new full invoice of 0.04 + 0.01 at 10% to customer B. B is a receipt of 0.31 (0.30 + 0.01 at 4%) and its R5 "I" by differences of -0.14 + 0.00 naming it. C is a receipt of 37.00 (33.64 + 3.36 at 10%) and an R5 "S" restating it to 0.04 + 0.01, rectified 33.64 + 3.36. D, the control, is a receipt of 0.05 + 0.00 at 10%, sent without the library\'s check, which refuses it: AEAT is expected to refuse it, as 0.05 at 10% rounds to 0.01 of VAT. E is a receipt of ten 1.00 lines at 21%, stored line by line as 8.30 + 1.70, its R5 "I" by differences of -8.07 + -1.69 (a give-back of 9.76) naming it, its R5 "I" by differences of -0.01 + 0.00 (a give-back of 0.01) naming it, then an R5 "S" restating it to what is left, 0.22 + 0.01, rectified 8.30 + 1.70. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. The run refuses before sending anything if customer B\'s tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library\'s tax-number check, or is the issuer\'s or customer A\'s. Exit 0 only when every record but D is Correcto and its lookup finds it once, Correcto, with the hash sent, D is Incorrecto and its lookup does not find it, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
     const probeOptions = {
       nif,
