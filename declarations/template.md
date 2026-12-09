@@ -1,4 +1,3 @@
-<!-- release-blocker: The whole text is the producer's draft until the asesor answers Q53 for this library. Replace it with the answered wording, then delete this line. -->
 **DECLARACIÓN RESPONSABLE DEL SISTEMA INFORMÁTICO DE FACTURACIÓN**
 
 **1.a) Nombre del sistema informático a que se refiere esta declaración responsable:**
