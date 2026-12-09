@@ -3665,25 +3665,13 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
     ["0.02", "21.00"],
     ["-0.02", "21.00"],
     ["0.04", "12.49"],
-  ])(
-    "§3.1.3.15.7 accepts zero charged tax when base %s at rate %s rounds to 0.00",
-    (BaseImponibleOimporteNoSujeto, TipoImpositivo) => {
-      const result = codes(
-        withDetail({ TipoImpositivo, BaseImponibleOimporteNoSujeto, CuotaRepercutida: "0.00" }),
-      );
-      expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_SIGN");
-      expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
-    },
-  );
-
-  it.each([
     ["0.05", "10.00"],
     ["-0.05", "10.00"],
     ["0.03", "21.00"],
     ["40.00", "21.00"],
     ["-30.00", "21.00"],
   ])(
-    "§3.1.3.15.7 accepts zero charged tax when base %s at rate %s rounds away from 0.00 but stays within ±10",
+    "§3.1.3.15.7 accepts zero charged tax on base %s at rate %s within ±10",
     (BaseImponibleOimporteNoSujeto, TipoImpositivo) => {
       const result = codes(
         withDetail({ TipoImpositivo, BaseImponibleOimporteNoSujeto, CuotaRepercutida: "0.00" }),
@@ -3712,7 +3700,7 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
   });
 
   it.each(["50.00", "-50.00"])(
-    "§3.1.3.15.7 refuses zero charged tax on base %s at 21% only by the ±10 formula, not by sign",
+    "§3.1.3.15.7 rejects zero charged tax on base %s at 21% only by the ±10 formula, not by sign",
     (BaseImponibleOimporteNoSujeto) => {
       const result = codes(
         withDetail({
@@ -3727,7 +3715,7 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
   );
 
   it.each(["0.01", "-0.01"])(
-    "§3.1.3.15.7 accepts zero charged tax when base %s at an IGIC rate of 49.99 is just under half a cent",
+    "§3.1.3.15.7 accepts zero charged tax on base %s at an IGIC rate of 49.99",
     (BaseImponibleOimporteNoSujeto) => {
       const result = codes(
         withDetail({
@@ -3767,7 +3755,7 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
     expect(tinyStandard).toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
   });
 
-  it("§3.1.3.15.7 still rejects an opposite sign on a base whose tax rounds to 0.00", () => {
+  it("§3.1.3.15.7 rejects an opposite sign even on a base whose tax is under a cent", () => {
     expect(
       codes(
         withDetail({
@@ -3795,7 +3783,7 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
   );
 
   it.each(["10.01", "-10.01"])(
-    "§3.1.3.15.7 refuses nonzero charged tax %s on a zero base only by the ±10 formula",
+    "§3.1.3.15.7 rejects nonzero charged tax %s on a zero base only by the ±10 formula",
     (CuotaRepercutida) => {
       const result = codes(
         withDetail({
