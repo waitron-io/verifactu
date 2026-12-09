@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Accept a zero `CuotaRepercutida` on a nonzero `S1` base, and a nonzero one on a zero base, as
+  long as it is within AEAT's ±€10 tolerance: `S1_CUOTA_REPERCUTIDA_SIGN` now refuses only a charged
+  tax whose sign is opposite to its base's. AEAT's test environment accepted a 0.05 base with 0.00
+  charged tax at 10%.
 - Make the test fake (`createFakeAeat`) refuse a future invoice date (1112) by its clock's date in
   Madrid, not midnight UTC, so a record dated today in Madrid is no longer refused from midnight in
   Madrid (22:00 UTC in summer, 23:00 in winter) until midnight UTC.

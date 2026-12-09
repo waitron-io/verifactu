@@ -3683,13 +3683,46 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
     ["40.00", "21.00"],
     ["-30.00", "21.00"],
   ])(
-    "§3.1.3.15.7 rejects zero charged tax when base %s at rate %s rounds away from 0.00",
+    "§3.1.3.15.7 accepts zero charged tax when base %s at rate %s rounds away from 0.00 but stays within ±10",
     (BaseImponibleOimporteNoSujeto, TipoImpositivo) => {
       const result = codes(
         withDetail({ TipoImpositivo, BaseImponibleOimporteNoSujeto, CuotaRepercutida: "0.00" }),
       );
-      expect(result).toContain("S1_CUOTA_REPERCUTIDA_SIGN");
+      expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_SIGN");
       expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
+    },
+  );
+
+  it("§3.1.3.15.7 accepts a whole record charging 0.00 tax on a 40.00 base at 21%", () => {
+    const record = buildAltaRecord({
+      ...INPUT,
+      Desglose: [
+        {
+          ClaveRegimen: "01",
+          CalificacionOperacion: "S1",
+          TipoImpositivo: "21.00",
+          BaseImponibleOimporteNoSujeto: "40.00",
+          CuotaRepercutida: "0.00",
+        },
+      ],
+      CuotaTotal: "0.00",
+      ImporteTotal: "40.00",
+    });
+    expect(validate(record)).toEqual([]);
+  });
+
+  it.each(["50.00", "-50.00"])(
+    "§3.1.3.15.7 refuses zero charged tax on base %s at 21% only by the ±10 formula, not by sign",
+    (BaseImponibleOimporteNoSujeto) => {
+      const result = codes(
+        withDetail({
+          TipoImpositivo: "21.00",
+          BaseImponibleOimporteNoSujeto,
+          CuotaRepercutida: "0.00",
+        }),
+      );
+      expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_SIGN");
+      expect(result).toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
     },
   );
 
@@ -3709,7 +3742,7 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
     },
   );
 
-  it("§3.1.3.15.7 rounds BaseImponibleACoste, not the standard base, when deciding a zero tax", () => {
+  it("§3.1.3.15.7 checks a zero tax against BaseImponibleACoste, not the standard base", () => {
     const tinyCost = codes(
       withDetail({
         ClaveRegimen: "06",
@@ -3720,6 +3753,7 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
       }),
     );
     expect(tinyCost).not.toContain("S1_CUOTA_REPERCUTIDA_SIGN");
+    expect(tinyCost).not.toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
     const tinyStandard = codes(
       withDetail({
         ClaveRegimen: "06",
@@ -3729,7 +3763,8 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
         CuotaRepercutida: "0.00",
       }),
     );
-    expect(tinyStandard).toContain("S1_CUOTA_REPERCUTIDA_SIGN");
+    expect(tinyStandard).not.toContain("S1_CUOTA_REPERCUTIDA_SIGN");
+    expect(tinyStandard).toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
   });
 
   it("§3.1.3.15.7 still rejects an opposite sign on a base whose tax rounds to 0.00", () => {
@@ -3744,17 +3779,35 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
     ).toContain("S1_CUOTA_REPERCUTIDA_SIGN");
   });
 
-  it("§3.1.3.15.7 rejects nonzero charged tax on a zero base", () => {
-    const result = codes(
-      withDetail({
-        TipoImpositivo: "21.00",
-        BaseImponibleOimporteNoSujeto: "0.00",
-        CuotaRepercutida: "9.00",
-      }),
-    );
-    expect(result).toContain("S1_CUOTA_REPERCUTIDA_SIGN");
-    expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
-  });
+  it.each(["9.00", "-0.01", "10.00", "-10.00"])(
+    "§3.1.3.15.7 accepts nonzero charged tax %s on a zero base within ±10",
+    (CuotaRepercutida) => {
+      const result = codes(
+        withDetail({
+          TipoImpositivo: "21.00",
+          BaseImponibleOimporteNoSujeto: "0.00",
+          CuotaRepercutida,
+        }),
+      );
+      expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_SIGN");
+      expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
+    },
+  );
+
+  it.each(["10.01", "-10.01"])(
+    "§3.1.3.15.7 refuses nonzero charged tax %s on a zero base only by the ±10 formula",
+    (CuotaRepercutida) => {
+      const result = codes(
+        withDetail({
+          TipoImpositivo: "21.00",
+          BaseImponibleOimporteNoSujeto: "0.00",
+          CuotaRepercutida,
+        }),
+      );
+      expect(result).not.toContain("S1_CUOTA_REPERCUTIDA_SIGN");
+      expect(result).toContain("S1_CUOTA_REPERCUTIDA_FORMULA");
+    },
+  );
 
   it("§3.1.3.15.7 accepts zero charged tax on a zero base", () => {
     const result = codes(
@@ -5644,8 +5697,7 @@ describe("validate — pins the exact field, message and severity for every Vali
       description: "S1_CUOTA_REPERCUTIDA_SIGN",
       code: "S1_CUOTA_REPERCUTIDA_SIGN",
       field: "Desglose[0].CuotaRepercutida",
-      message:
-        "CuotaRepercutida must have the same sign as its applicable base, and may be 0.00 only when that base times TipoImpositivo rounds to 0.00",
+      message: "CuotaRepercutida must not have the opposite sign to its applicable base",
       mutate: (r) => {
         r.Desglose[0]!.TipoImpositivo = "21.00";
         r.Desglose[0]!.BaseImponibleOimporteNoSujeto = "10.00";
