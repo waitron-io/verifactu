@@ -15,11 +15,9 @@ reference.
 > numbering, durable chain/retry state, invoice-document retention, operator UI, and the applicable
 > declaración responsable. See [`PROVENANCE.md`](./PROVENANCE.md).
 
-From 0.3.0, each release has its own declaración responsable, the producer's statement that the
-software meets the Veri\*Factu rules: it is attached to the release's
-[GitHub Release page](https://github.com/waitron-io/verifactu/releases) and ships inside the npm
-package as `DECLARACION-RESPONSABLE.md`. It covers this library as a component only. A system that
-uses the library still owes its own declaration, naming the library version it uses.
+Releases of this library do not yet carry a declaración responsable, the producer's statement
+that the software meets the Veri\*Factu rules. A system that uses the library owes its own
+declaration, naming the library version it uses.
 
 ## Design
 
@@ -257,8 +255,9 @@ The first release, `0.1.0`, was published by hand from a local checkout with `np
 there was a person present for npm's two-factor prompt.
 
 Every release after that uses npm's **Trusted Publishing**: pushing a `v*` tag (for example
-`v0.1.0`) runs the release workflow, which builds, re-runs the pack-smoke check, and publishes the
-package to npm. There is no npm token in this repository — the workflow proves who it is to npm
+`v0.1.0`) runs the release workflow, which first checks that the tag is `v` followed by
+`package.json`'s version, then builds, re-runs the pack-smoke check, and publishes the package to
+npm. There is no npm token in this repository — the workflow proves who it is to npm
 using a short-lived identity token that GitHub Actions issues for the run (OIDC). It passes
 `--provenance` so npm attaches a [provenance statement](https://docs.npmjs.com/generating-provenance-statements) to the release.
 
@@ -268,30 +267,16 @@ publish that runs from that workflow, in that repository, is accepted. Trusted P
 needs a recent npm and Node — npm 11.5.1 or later and Node 22.14 or later — which the workflow
 installs and provisions itself, so nothing extra is required of a contributor.
 
-Before npm publishes, the workflow renders the release's declaración responsable from
-[`declarations/template.md`](./declarations/template.md) with `scripts/declaration.mjs`, attaches
-it to the tag's GitHub Release (creating the Release, with the version's `CHANGELOG.md` section as
-its notes, if none exists yet) and checks that the npm package contains it. A published
-declaration never changes: if the Release already holds a different file, the release fails. If
-the tag's Release is still a draft, the release also fails, because a draft is not public: publish
-the draft Release or delete it, then re-run the job.
+Releases publish no declaración responsable yet. The declaration's template,
+[`declarations/template.md`](./declarations/template.md), and `scripts/declaration.mjs` and
+`scripts/release-declaration.sh` are kept for a later release; the release workflow runs neither.
 
 To cut a release:
 
-1. Land a release PR that sets `package.json` and `package-lock.json` to X.Y.Z, adds
-   `## X.Y.Z — <date>` under `## Unreleased` in `CHANGELOG.md` and, for 0.3.0, removes the template's
-   `release-blocker` line.
-2. Load the four producer settings locally: `WAITRON_PRODUCER_NAME`, `WAITRON_PRODUCER_TAX_ID`,
-   `WAITRON_PRODUCER_ADDRESS` and `DECLARATION_PLACE`.
-3. On the merged commit, run `node scripts/declaration.mjs --preview` and read the text it prints.
-   The date shown is today's; the release uses the date of the tag.
-4. Only then tag that merged commit and push the annotated tag: `git tag -a vX.Y.Z` and
+1. Land a release PR that sets `package.json` and `package-lock.json` to X.Y.Z and adds
+   `## X.Y.Z — <date>` under `## Unreleased` in `CHANGELOG.md`.
+2. Tag the merged commit and push the annotated tag: `git tag -a vX.Y.Z` and
    `git push origin vX.Y.Z`.
-
-The release refuses to run until the template's `release-blocker` line is removed, which waits for
-the tax adviser's answer on the declaration's wording, and until the repository has the three
-secrets `WAITRON_PRODUCER_NAME`, `WAITRON_PRODUCER_TAX_ID` and `WAITRON_PRODUCER_ADDRESS` and the
-variable `DECLARATION_PLACE`.
 
 ## Licence
 
