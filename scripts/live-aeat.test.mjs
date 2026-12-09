@@ -10199,3 +10199,51 @@ test("full-invoice-changes CLI exits 0 when the producer's tax number is the iss
   });
   assert.equal(run.status, 0, run.stderr + run.stdout);
 });
+
+test("one-cent-remainder case F is an advance, its final receipt and two give-backs, the last 0.00 + -0.01, reported only", () => {
+  const options = { ...decimalOptions, otherRecipientNif: "00000000T" };
+  const stages = ["caseFAdvance", "caseFReceipt", "caseFGiveBack", "caseFCent"];
+  const records = live.buildOneCentRemainderProbeRecords(options, stages, options.now);
+  const figures = records.map((record) => [
+    record.TipoFactura,
+    record.TipoRectificativa,
+    record.Desglose.map((line) => [
+      line.TipoImpositivo,
+      line.BaseImponibleOimporteNoSujeto,
+      line.CuotaRepercutida,
+    ]),
+    record.ImporteTotal,
+  ]);
+  assert.deepEqual(figures, [
+    ["F2", undefined, [["4.00", "1.13", "0.05"]], "1.18"],
+    ["F2", undefined, [["4.00", "0.64", "0.03"]], "0.67"],
+    ["R5", "I", [["4.00", "-0.51", "-0.02"]], "-0.53"],
+    ["R5", "I", [["4.00", "0.00", "-0.01"]], "-0.01"],
+  ]);
+  for (const record of records) {
+    assert.deepEqual(validate(record, { now: options.now }), [], record.IDFactura.NumSerieFactura);
+  }
+  const receipt = records[1].IDFactura;
+  for (const record of records.slice(2)) {
+    assert.deepEqual(record.FacturasRectificadas.IDFacturaRectificada, [receipt]);
+  }
+  assert.equal(new Set(records.map((r) => r.SistemaInformatico.NumeroInstalacion)).size, 1);
+
+  assert.equal(live.oneCentRemainderSummary("caseFCent", {}).expected, "reported only");
+  assert.equal(live.oneCentRemainderSummary("caseFGiveBack", {}).expected, "Correcto");
+  const everyStageBut = (missing) => {
+    const stages = new Proxy(
+      {},
+      { get: (_, stage) => (stage === missing ? undefined : { matchesExpectation: true }) },
+    );
+    return new Proxy(
+      {},
+      {
+        get: (_, key) =>
+          key === "incomplete" ? false : key === "consulta" ? stages : Reflect.get(stages, key),
+      },
+    );
+  };
+  assert.equal(live.oneCentRemainderPassed(everyStageBut("caseFCent")), true);
+  assert.equal(live.oneCentRemainderPassed(everyStageBut("caseFGiveBack")), false);
+});

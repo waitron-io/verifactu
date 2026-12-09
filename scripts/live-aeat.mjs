@@ -2288,6 +2288,41 @@ const ONE_CENT_REMAINDER_STAGES = {
     lines: [["21.00", "0.22", "0.01"]],
     rectified: ["8.30", "1.70"],
   },
+  // F asks AEAT whether it takes a correction by differences of 0.00 base and
+  // -0.01 VAT. Five 0.37 dishes at 4% (1.85) less a 1.18 advance leave a final
+  // receipt of 0.67. Each give-back states what is left at its rate, base
+  // rounded from the gross, and files the difference: 0.53 back leaves 0.14,
+  // 0.13 + 0.01; 0.01 back leaves 0.13, 0.13 + 0.00, so the last files
+  // 0.00 + -0.01. Its answer is reported, not expected.
+  caseFAdvance: {
+    record: "advance receipt of 1.18, 1.13 + 0.05 at 4% (F2)",
+    end: "FA",
+    type: "F2",
+    lines: [["4.00", "1.13", "0.05"]],
+  },
+  caseFReceipt: {
+    record: "final receipt of five 0.37 dishes less the 1.18 advance, 0.67, 0.64 + 0.03 at 4% (F2)",
+    end: "FR",
+    type: "F2",
+    lines: [["4.00", "0.64", "0.03"]],
+  },
+  caseFGiveBack: {
+    record:
+      "give-back of -0.53 by differences, -0.51 + -0.02 at 4%, naming the final receipt (R5 I)",
+    end: "FG",
+    type: "R5",
+    names: "caseFReceipt",
+    lines: [["4.00", "-0.51", "-0.02"]],
+  },
+  caseFCent: {
+    record:
+      "give-back of -0.01 by differences, 0.00 + -0.01 at 4%, naming the final receipt, reported only (R5 I)",
+    end: "FC",
+    type: "R5",
+    names: "caseFReceipt",
+    lines: [["4.00", "0.00", "-0.01"]],
+    state: null,
+  },
 };
 
 const ONE_CENT_REMAINDER_CASES = [
@@ -2296,6 +2331,7 @@ const ONE_CENT_REMAINDER_CASES = [
   [["caseCReceipt"], ["caseCRestatement"]],
   [["caseDControl"]],
   [["caseEReceipt"], ["caseEGiveBack"], ["caseECent"], ["caseERestatement"]],
+  [["caseFAdvance"], ["caseFReceipt"], ["caseFGiveBack"], ["caseFCent"]],
 ];
 
 const ONE_CENT_REMAINDER_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF" };
@@ -2349,16 +2385,23 @@ export function buildOneCentRemainderProbeRecords(options, stages, now, chain = 
   return built.slice(chain.length);
 }
 
+// A `state` of null is reported without a verdict.
 function oneCentRemainderExpected(stage) {
-  return { state: ONE_CENT_REMAINDER_STAGES[stage].state ?? "Correcto" };
+  const { state = "Correcto" } = ONE_CENT_REMAINDER_STAGES[stage];
+  return state === null ? undefined : { state };
 }
 
 export function oneCentRemainderSummary(stage, entry) {
-  const { state } = oneCentRemainderExpected(stage);
+  const state = oneCentRemainderExpected(stage)?.state;
   return {
     case: stage[4],
     record: ONE_CENT_REMAINDER_STAGES[stage].record,
-    expected: state === "Correcto" ? state : `${state} (expected refusal: the control)`,
+    expected:
+      state === undefined
+        ? "reported only"
+        : state === "Correcto"
+          ? state
+          : `${state} (expected refusal: the control)`,
     ...answerSummary(entry),
   };
 }
@@ -2366,11 +2409,13 @@ export function oneCentRemainderSummary(stage, entry) {
 export function oneCentRemainderPassed(evidence) {
   return (
     !evidence.incomplete &&
-    Object.keys(ONE_CENT_REMAINDER_STAGES).every(
-      (stage) =>
-        evidence[stage]?.matchesExpectation === true &&
-        evidence.consulta?.[stage]?.matchesExpectation === true,
-    )
+    Object.keys(ONE_CENT_REMAINDER_STAGES)
+      .filter((stage) => oneCentRemainderExpected(stage) !== undefined)
+      .every(
+        (stage) =>
+          evidence[stage]?.matchesExpectation === true &&
+          evidence.consulta?.[stage]?.matchesExpectation === true,
+      )
   );
 }
 
@@ -5786,7 +5831,7 @@ async function main() {
 
   if (mode === "one-cent-remainder") {
     process.stdout.write(
-      'AEAT one-cent-remainder expectation: every record Correcto except the control (D), which is expected Incorrecto. Each case is its own installation and chain, one record per request, every record dated today. A is a full invoice of 37.00 (33.64 + 3.36 at 10%) to customer A, its R1 "I" by differences of -33.60 + -3.35 naming it, an R1 "I" crediting the rest, -0.04 + -0.01, naming it, then a new full invoice of 0.04 + 0.01 at 10% to customer B. B is a receipt of 0.31 (0.30 + 0.01 at 4%) and its R5 "I" by differences of -0.14 + 0.00 naming it. C is a receipt of 37.00 (33.64 + 3.36 at 10%) and an R5 "S" restating it to 0.04 + 0.01, rectified 33.64 + 3.36. D, the control, is a receipt of 0.05 + 0.00 at 10%, sent without the library\'s check, which refuses it: AEAT is expected to refuse it, as 0.05 at 10% rounds to 0.01 of VAT. E is a receipt of ten 1.00 lines at 21%, stored line by line as 8.30 + 1.70, its R5 "I" by differences of -8.07 + -1.69 (a give-back of 9.76) naming it, its R5 "I" by differences of -0.01 + 0.00 (a give-back of 0.01) naming it, then an R5 "S" restating it to what is left, 0.22 + 0.01, rectified 8.30 + 1.70. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. The run refuses before sending anything if customer B\'s tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library\'s tax-number check, or is the issuer\'s or customer A\'s. Exit 0 only when every record but D is Correcto and its lookup finds it once, Correcto, with the hash sent, D is Incorrecto and its lookup does not find it, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
+      'AEAT one-cent-remainder expectation: every record Correcto except the control (D), which is expected Incorrecto, and case F\'s last record, which is reported only. Each case is its own installation and chain, one record per request, every record dated today. A is a full invoice of 37.00 (33.64 + 3.36 at 10%) to customer A, its R1 "I" by differences of -33.60 + -3.35 naming it, an R1 "I" crediting the rest, -0.04 + -0.01, naming it, then a new full invoice of 0.04 + 0.01 at 10% to customer B. B is a receipt of 0.31 (0.30 + 0.01 at 4%) and its R5 "I" by differences of -0.14 + 0.00 naming it. C is a receipt of 37.00 (33.64 + 3.36 at 10%) and an R5 "S" restating it to 0.04 + 0.01, rectified 33.64 + 3.36. D, the control, is a receipt of 0.05 + 0.00 at 10%, sent without the library\'s check, which refuses it: AEAT is expected to refuse it, as 0.05 at 10% rounds to 0.01 of VAT. E is a receipt of ten 1.00 lines at 21%, stored line by line as 8.30 + 1.70, its R5 "I" by differences of -8.07 + -1.69 (a give-back of 9.76) naming it, its R5 "I" by differences of -0.01 + 0.00 (a give-back of 0.01) naming it, then an R5 "S" restating it to what is left, 0.22 + 0.01, rectified 8.30 + 1.70. F is an advance receipt of 1.18 (1.13 + 0.05 at 4%), then the final receipt of five 0.37 dishes less the advance, 0.67 (0.64 + 0.03 at 4%), its R5 "I" by differences of -0.51 + -0.02 (a give-back of 0.53) naming it, then its R5 "I" by differences of 0.00 + -0.01 (a give-back of 0.01) naming it: AEAT has not been asked about a correction of 0.00 base and -0.01 of VAT, so read that record\'s EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro, and what its lookup found. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. The run refuses before sending anything if customer B\'s tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library\'s tax-number check, or is the issuer\'s or customer A\'s. Exit 0 only when every record but D and F\'s last is Correcto and its lookup finds it once, Correcto, with the hash sent, D is Incorrecto and its lookup does not find it, and every request and lookup, F\'s last included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
     const probeOptions = {
       nif,
