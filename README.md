@@ -255,8 +255,9 @@ The first release, `0.1.0`, was published by hand from a local checkout with `np
 there was a person present for npm's two-factor prompt.
 
 Every release after that uses npm's **Trusted Publishing**: pushing a `v*` tag (for example
-`v0.1.0`) runs the release workflow, which builds, re-runs the pack-smoke check, and publishes the
-package to npm. There is no npm token in this repository — the workflow proves who it is to npm
+`v0.1.0`) runs the release workflow, which first checks that the tag is `v` followed by
+`package.json`'s version, then builds, re-runs the pack-smoke check, and publishes the package to
+npm. There is no npm token in this repository — the workflow proves who it is to npm
 using a short-lived identity token that GitHub Actions issues for the run (OIDC). It passes
 `--provenance` so npm attaches a [provenance statement](https://docs.npmjs.com/generating-provenance-statements) to the release.
 
