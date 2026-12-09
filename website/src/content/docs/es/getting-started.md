@@ -190,7 +190,7 @@ const testClient = createFakeAeat({ serverNow: new Date() }).client();
 `testClient` funciona exactamente igual que el `client` de arriba. Consulta
 [Pruebas](/verifactu/es/guides/testing/).
 
-## La declaración responsable de la biblioteca
+## La declaración responsable de tu sistema
 
 Esta biblioteca es un componente, no un sistema de facturación completo. Sus versiones todavía no
 incluyen una declaración responsable, en la que su productor declara que cumple las normas de

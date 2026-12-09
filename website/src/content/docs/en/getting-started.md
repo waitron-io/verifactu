@@ -185,7 +185,7 @@ const testClient = createFakeAeat({ serverNow: new Date() }).client();
 
 `testClient` works exactly like `client` above. See [Testing](/verifactu/en/guides/testing/).
 
-## The library's declaración responsable
+## Your system's declaración responsable
 
 This library is a component, not a complete invoicing system. Its releases do not yet carry a
 _declaración responsable_, its maker's statement that it meets the Veri\*Factu rules. Your system

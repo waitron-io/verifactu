@@ -266,9 +266,9 @@ publish that runs from that workflow, in that repository, is accepted. Trusted P
 needs a recent npm and Node — npm 11.5.1 or later and Node 22.14 or later — which the workflow
 installs and provisions itself, so nothing extra is required of a contributor.
 
-Releases publish no declaración responsable yet. Its template,
-[`declarations/template.md`](./declarations/template.md), and its renderer,
-`scripts/declaration.mjs`, are kept for a later release.
+Releases publish no declaración responsable yet. The declaration's template,
+[`declarations/template.md`](./declarations/template.md), and `scripts/declaration.mjs` and
+`scripts/release-declaration.sh` are kept for a later release; the release workflow runs neither.
 
 To cut a release:
 
