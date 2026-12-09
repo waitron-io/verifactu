@@ -11,6 +11,8 @@ list, the three schema namespace URLs, and all six WSDL/XSD artifacts at both th
 production URLs published in the service description's annexes 7 and 8. It also watches the current commits of `borjamrd/verifactu-conformance` and
 `inoguerols/verifactu`. The first of these is a third-party package of examples from AEAT's
 PDFs, not an AEAT-hosted test suite. The AEAT documents remain authoritative.
+Requests to GitHub's API carry `GITHUB_TOKEN` when it is set, as the workflow sets it;
+anonymous requests share a 60-an-hour limit with every job on the runner's address.
 
 If the workflow raises an issue, open the linked source and inspect what changed. Update
 code, tests and documentation if the change affects this library. Then run:

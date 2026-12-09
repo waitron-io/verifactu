@@ -150,13 +150,37 @@ export function meaningfulHtml(html) {
   return `${text}\n${links.join("\n")}`;
 }
 
+async function download(url, fetcher) {
+  const github = new URL(url).host === "api.github.com";
+  const headers = { "User-Agent": "waitron-verifactu-source-watch", Accept: "*/*" };
+  // Anonymous GitHub API calls share a 60-an-hour limit with every job on the runner's address.
+  if (github && process.env.GITHUB_TOKEN)
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  const response = await fetcher(url, { headers, signal: AbortSignal.timeout(30_000) });
+  if (response.ok) return Buffer.from(await response.arrayBuffer());
+  let reason = "";
+  // fetch follows redirects, so only a refusal that GitHub's API itself sent carries its message.
+  if (new URL(response.url || url).host === "api.github.com") {
+    try {
+      const { message } = JSON.parse(Buffer.from(await response.arrayBuffer()).toString("utf8"));
+      if (typeof message === "string") reason = oneLine(message);
+    } catch {
+      // A body that is not GitHub's JSON error adds nothing to the status.
+    }
+  }
+  throw new Error(`HTTP ${response.status}${reason && `: ${reason}`}`);
+}
+
+// The reason is published in a public issue: one line, bounded, and never the token.
+function oneLine(message) {
+  const token = process.env.GITHUB_TOKEN;
+  const redacted = token ? message.replaceAll(token, "[redacted]") : message;
+  const line = redacted.replace(/\s+/g, " ").trim();
+  return line.length > 200 ? `${line.slice(0, 200)}…` : line;
+}
+
 async function readSource(source, fetcher) {
-  const response = await fetcher(source.url, {
-    headers: { "User-Agent": "waitron-verifactu-source-watch", Accept: "*/*" },
-    signal: AbortSignal.timeout(30_000),
-  });
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  let content = Buffer.from(await response.arrayBuffer());
+  let content = await download(source.url, fetcher);
   if (source.kind === "github-head") {
     const { sha } = JSON.parse(content.toString("utf8"));
     if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error("GitHub did not return a commit SHA");
@@ -210,12 +234,7 @@ export async function refreshSources(entries, baselinePath, fetcher = fetch) {
         )?.[1];
         if (!repository) throw new Error("Expected a GitHub repository commit URL");
         const url = `https://api.github.com/repos/${repository}/tarball/${snapshot.fingerprint}`;
-        const response = await fetcher(url, {
-          headers: { "User-Agent": "waitron-verifactu-source-watch", Accept: "*/*" },
-          signal: AbortSignal.timeout(30_000),
-        });
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const content = Buffer.from(await response.arrayBuffer());
+        const content = await download(url, fetcher);
         if (content[0] !== 0x1f || content[1] !== 0x8b)
           throw new Error("Expected gzip repository archive");
         gunzipSync(content, { maxOutputLength: 256 * 1024 * 1024 });

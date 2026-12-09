@@ -1,7 +1,7 @@
 {
-  "checked": "2026-12-02",
+  "checked": "2026-12-08",
   "fingerprints": {
-    "aeat-technical-index": "16b037478ed221b829ecb4a6fb8604064f4388590b2c2b7a9e7a0afb9404f362",
+    "aeat-technical-index": "ce5e17d58e490d666274e5ef624a6beca5e1318f307bba95c0dba6ff9ff3a8ae",
     "aeat-faq-index": "be67108bd1a6998176a27298939b90cf5be5299d7531033f6d0b9073af60bcec",
     "aeat-faq-cuestiones-generales-conceptos-definiciones": "4d6a6b57e69d62f8e8e8881e5d5199ba7a463b5c7eeeceb9e1c14c35b4b526bf",
     "aeat-faq-cuestiones-generales-ambitos-aplicacion": "623ab05505857c89c1332e77d760891a2348b39c502a0858a4c4f77b5e138494",
@@ -47,8 +47,8 @@
   },
   "archives": {
     "aeat-technical-index": {
-      "path": "archive/aeat-technical-index/16b037478ed221b829ecb4a6fb8604064f4388590b2c2b7a9e7a0afb9404f362.txt",
-      "sha256": "16b037478ed221b829ecb4a6fb8604064f4388590b2c2b7a9e7a0afb9404f362",
+      "path": "archive/aeat-technical-index/ce5e17d58e490d666274e5ef624a6beca5e1318f307bba95c0dba6ff9ff3a8ae.txt",
+      "sha256": "ce5e17d58e490d666274e5ef624a6beca5e1318f307bba95c0dba6ff9ff3a8ae",
       "url": "https://sede.agenciatributaria.gob.es/Sede/iva/sistemas-informaticos-facturacion-verifactu/informacion-tecnica.html"
     },
     "aeat-faq-index": {

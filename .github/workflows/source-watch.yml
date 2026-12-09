@@ -20,6 +20,8 @@ jobs:
           cache: npm
       - run: npm ci
       - id: check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set +e
