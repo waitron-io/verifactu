@@ -278,9 +278,8 @@ the draft Release or delete it, then re-run the job.
 
 To cut a release:
 
-1. Land a release PR that sets `package.json` and `package-lock.json` to X.Y.Z, adds
-   `## X.Y.Z — <date>` under `## Unreleased` in `CHANGELOG.md` and, for 0.3.0, removes the template's
-   `release-blocker` line.
+1. Land a release PR that sets `package.json` and `package-lock.json` to X.Y.Z and adds
+   `## X.Y.Z — <date>` under `## Unreleased` in `CHANGELOG.md`.
 2. Load the four producer settings locally: `WAITRON_PRODUCER_NAME`, `WAITRON_PRODUCER_TAX_ID`,
    `WAITRON_PRODUCER_ADDRESS` and `DECLARATION_PLACE`.
 3. On the merged commit, run `node scripts/declaration.mjs --preview` and read the text it prints.
@@ -288,10 +287,9 @@ To cut a release:
 4. Only then tag that merged commit and push the annotated tag: `git tag -a vX.Y.Z` and
    `git push origin vX.Y.Z`.
 
-The release refuses to run until the template's `release-blocker` line is removed, which waits for
-the tax adviser's answer on the declaration's wording, and until the repository has the three
-secrets `WAITRON_PRODUCER_NAME`, `WAITRON_PRODUCER_TAX_ID` and `WAITRON_PRODUCER_ADDRESS` and the
-variable `DECLARATION_PLACE`.
+The release refuses to run while the template carries a `release-blocker` line, and until the
+repository has the three secrets `WAITRON_PRODUCER_NAME`, `WAITRON_PRODUCER_TAX_ID` and
+`WAITRON_PRODUCER_ADDRESS` and the variable `DECLARATION_PLACE`.
 
 ## Licence
 
