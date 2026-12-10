@@ -2337,46 +2337,37 @@ const ONE_CENT_REMAINDER_CASES = [
   [["caseGZeroVat"]],
 ];
 
-const ONE_CENT_REMAINDER_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF" };
+const ONE_CENT_REMAINDER = {
+  stages: ONE_CENT_REMAINDER_STAGES,
+  cases: ONE_CENT_REMAINDER_CASES,
+  tag: "CI-OCR",
+  title: "One cent remainder probe",
+};
 
-export function oneCentRemainderCustomerB(env) {
-  const otherRecipientNif = required("AEAT_TEST_SECOND_CUSTOMER_NIF", env);
-  if (!hasValidNifControl(otherRecipientNif)) {
-    throw new Error(
-      "AEAT_TEST_SECOND_CUSTOMER_NIF is not a well-formed Spanish tax number (its form or control character is wrong); nothing was sent: set it to customer B's NIF",
-    );
-  }
-  return { otherRecipientNif };
-}
+const STAGED_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF" };
 
-export function buildOneCentRemainderProbeRecords(options, stages, now, chain = []) {
-  if (
-    stages.some((stage) => ONE_CENT_REMAINDER_STAGES[stage].customer === "B") &&
-    customerBIsTaken(options)
-  ) {
-    throw new Error("customer B must have another tax number than customer A and the issuer");
-  }
+function buildStagedRecords({ stages: specs, tag, title }, options, stages, now, chain) {
   const base = buildTestRecord({ ...options, now });
   const built = [...chain];
   const serialOf = (stage) =>
-    `${base.IDFactura.NumSerieFactura.replace("CI/", `CI-OCR-${ONE_CENT_REMAINDER_SERIES[ONE_CENT_REMAINDER_STAGES[stage].type]}/`)}-${ONE_CENT_REMAINDER_STAGES[stage].end}`;
+    `${base.IDFactura.NumSerieFactura.replace("CI/", `${tag}-${STAGED_SERIES[specs[stage].type]}/`)}-${specs[stage].end}`;
   for (const stage of stages) {
-    const spec = ONE_CENT_REMAINDER_STAGES[stage];
+    const spec = specs[stage];
     const letter = stage[4];
     assertChainDay(built, now, 0, letter);
     built.push(
       chainedProbeRecord(base, {
         serial: serialOf(stage),
         issueDate: madridDayFrom(now, 0),
-        reference: `CI-OCR-${options.runId}-${spec.end}`,
+        reference: `${tag}-${options.runId}-${spec.end}`,
         type: spec.type,
         named: namedRecord(built, stage, spec.names, serialOf),
         rectified: spec.rectified,
-        description: `One cent remainder probe: case ${letter} ${stage.slice(5)}`,
+        description: `${title}: case ${letter} ${stage.slice(5)}`,
         lines: spec.lines,
         previous: built.at(-1),
         generatedAt: now,
-        installation: `CI-OCR-${options.runId}-${letter}`,
+        installation: `${tag}-${options.runId}-${letter}`,
         recipient:
           spec.customer === "B"
             ? { NombreRazon: SECOND_CUSTOMER, NIF: options.otherRecipientNif }
@@ -2388,26 +2379,25 @@ export function buildOneCentRemainderProbeRecords(options, stages, now, chain = 
 }
 
 // A `state` of null is reported without a verdict.
-function oneCentRemainderExpected(stage) {
-  const { state = "Correcto" } = ONE_CENT_REMAINDER_STAGES[stage];
+function stagedExpected({ stages: specs }, stage) {
+  const { state = "Correcto" } = specs[stage];
   return state === null ? undefined : { state };
 }
 
-export function oneCentRemainderSummary(stage, entry) {
-  const state = oneCentRemainderExpected(stage)?.state;
+function stagedSummary(probe, stage, entry) {
   return {
     case: stage[4],
-    record: ONE_CENT_REMAINDER_STAGES[stage].record,
-    expected: state ?? "reported only",
+    record: probe.stages[stage].record,
+    expected: stagedExpected(probe, stage)?.state ?? "reported only",
     ...answerSummary(entry),
   };
 }
 
-export function oneCentRemainderPassed(evidence) {
+function stagedPassed(probe, evidence) {
   return (
     !evidence.incomplete &&
-    Object.keys(ONE_CENT_REMAINDER_STAGES)
-      .filter((stage) => oneCentRemainderExpected(stage) !== undefined)
+    Object.keys(probe.stages)
+      .filter((stage) => stagedExpected(probe, stage) !== undefined)
       .every(
         (stage) =>
           evidence[stage]?.matchesExpectation === true &&
@@ -2416,24 +2406,84 @@ export function oneCentRemainderPassed(evidence) {
   );
 }
 
-export function submitOneCentRemainderProbe(client, cabecera, options, hooks) {
-  if (customerBIsTaken(options)) {
-    throw new Error(
-      "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so the new full invoice would be addressed to one of them; nothing was sent: give customer B another tax number",
-    );
-  }
+function submitStagedProbe(probe, client, cabecera, options, hooks) {
   return submitChainedProbe(
     client,
     cabecera,
     options,
     {
-      cases: ONE_CENT_REMAINDER_CASES,
-      build: buildOneCentRemainderProbeRecords,
-      expected: oneCentRemainderExpected,
+      cases: probe.cases,
+      build: (...args) => buildStagedRecords(probe, ...args),
+      expected: (stage) => stagedExpected(probe, stage),
     },
     hooks,
   );
 }
+
+function oneCentRemainderCustomerB(options) {
+  const otherRecipientNif = required("AEAT_TEST_SECOND_CUSTOMER_NIF");
+  if (!hasValidNifControl(otherRecipientNif)) {
+    throw new Error(
+      "AEAT_TEST_SECOND_CUSTOMER_NIF is not a well-formed Spanish tax number (its form or control character is wrong); nothing was sent: set it to customer B's NIF",
+    );
+  }
+  if (customerBIsTaken({ ...options, otherRecipientNif })) {
+    throw new Error(
+      "Customer B's tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is the issuer's or customer A's, so the new full invoice would be addressed to one of them; nothing was sent: give customer B another tax number",
+    );
+  }
+  return { otherRecipientNif };
+}
+
+const SMALL_SUBSTITUTIONS = {
+  stages: {
+    caseAReceipt: {
+      record: "receipt of three 3.00 beers, 9.00, 8.19 + 0.81 at 10% (F2)",
+      end: "AR",
+      type: "F2",
+      lines: [["10.00", "8.19", "0.81"]],
+    },
+    caseARestatement: {
+      record:
+        "receipt restated to 0.05, 0.05 + 0.00 at 10%, naming the receipt, rectified 8.19 + 0.81 (R5 S)",
+      end: "AS",
+      type: "R5",
+      names: "caseAReceipt",
+      lines: [["10.00", "0.05", "0.00"]],
+      rectified: ["8.19", "0.81"],
+    },
+    caseBReceipt: {
+      record: "receipt of ten 1.20 coffees, 12.00, 9.90 + 2.10 at 21% (F2)",
+      end: "BR",
+      type: "F2",
+      lines: [["21.00", "9.90", "2.10"]],
+    },
+    caseBRestatement: {
+      record:
+        "receipt restated to 0.01, 0.00 + 0.01 at 21%, naming the receipt, rectified 9.90 + 2.10 (R5 S)",
+      end: "BS",
+      type: "R5",
+      names: "caseBReceipt",
+      lines: [["21.00", "0.00", "0.01"]],
+      rectified: ["9.90", "2.10"],
+    },
+    caseCReceipt: {
+      record:
+        "final receipt of seven 0.50 dishes less an advance of 3.46, 0.04, 0.00 + 0.04 at 10%, reported only (F2)",
+      end: "CR",
+      type: "F2",
+      lines: [["10.00", "0.00", "0.04"]],
+      state: null,
+    },
+  },
+  cases: [
+    [["caseAReceipt"], ["caseARestatement"]],
+    [["caseBReceipt"], ["caseBRestatement"]],
+    [["caseCReceipt"]],
+  ],
+  tag: "CI-SSB",
+  title: "Small substitutions probe",
+};
 
 const WHOLE_INVOICE = [
   ["10.00", "20.00", "2.00"],
@@ -5473,6 +5523,7 @@ async function main() {
       "advance-back-out",
       "reopen-increases",
       "one-cent-remainder",
+      "small-substitutions",
       "full-invoice-changes",
       "credit-then-full-invoice",
       "refused-credit-replacement",
@@ -5826,30 +5877,22 @@ async function main() {
     return;
   }
 
-  if (mode === "one-cent-remainder") {
-    process.stdout.write(
-      'AEAT one-cent-remainder expectation: every record Correcto except case F\'s last record and case G, which are reported only. Each case is its own installation and chain, one record per request, every record dated today. A is a full invoice of 37.00 (33.64 + 3.36 at 10%) to customer A, its R1 "I" by differences of -33.60 + -3.35 naming it, an R1 "I" crediting the rest, -0.04 + -0.01, naming it, then a new full invoice of 0.04 + 0.01 at 10% to customer B. B is a receipt of 0.31 (0.30 + 0.01 at 4%) and its R5 "I" by differences of -0.14 + 0.00 naming it. C is a receipt of 37.00 (33.64 + 3.36 at 10%) and an R5 "S" restating it to 0.04 + 0.01, rectified 33.64 + 3.36. D is a receipt of 0.05 + 0.00 at 10%: AEAT accepted it as Correcto in run 48279123349, though 0.05 at 10% rounds to 0.01 of VAT. E is a receipt of ten 1.00 lines at 21%, stored line by line as 8.30 + 1.70, its R5 "I" by differences of -8.07 + -1.69 (a give-back of 9.76) naming it, its R5 "I" by differences of -0.01 + 0.00 (a give-back of 0.01) naming it, then an R5 "S" restating it to what is left, 0.22 + 0.01, rectified 8.30 + 1.70. F is an advance receipt of 1.18 (1.13 + 0.05 at 4%), then the final receipt of five 0.37 dishes less the advance, 0.67 (0.64 + 0.03 at 4%), its R5 "I" by differences of -0.51 + -0.02 (a give-back of 0.53) naming it, then its R5 "I" by differences of 0.00 + -0.01 (a give-back of 0.01) naming it. G is a receipt of 40.00 + 0.00 at 21%, a zero VAT where 40.00 at 21% is 8.40, inside AEAT\'s 10.00 tolerance. AEAT accepted F\'s last record as Correcto in run 48279123349 and has not been asked about G; for both, read EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro, and what its lookup found. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. The run refuses before sending anything if customer B\'s tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library\'s tax-number check, or is the issuer\'s or customer A\'s. Exit 0 only when every record but F\'s last and G is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, F\'s last and G included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
-    );
-    const probeOptions = {
+  const runStagedProbe = async (probe, customerB = () => ({})) => {
+    const parties = {
       nif,
       name,
       systemNif: required("AEAT_TEST_SYSTEM_NIF"),
       systemName: required("AEAT_TEST_SYSTEM_NAME"),
       recipientNif: recipient.NIF,
       recipientName: recipient.NombreRazon,
-      ...oneCentRemainderCustomerB(process.env),
-      runId,
     };
-    const identities = [
-      nif,
-      name,
-      probeOptions.systemNif,
-      probeOptions.systemName,
-      recipient.NIF,
-      recipient.NombreRazon,
-      probeOptions.otherRecipientNif,
-    ];
-    const evidence = await submitOneCentRemainderProbe(client, cabecera, probeOptions, {
+    Object.assign(parties, customerB(parties));
+    const probeOptions = { ...parties, runId };
+    const print = (label, value) =>
+      process.stdout.write(
+        `AEAT ${mode} ${label}: ${outageFlagEvidenceJson(value, Object.values(parties))}\n`,
+      );
+    const evidence = await submitStagedProbe(probe, client, cabecera, probeOptions, {
       rawExchange: () => ({ request: lastRawRequest, reply: lastRawReply }),
       clearRawExchange: () => {
         lastRawRequest = undefined;
@@ -5857,24 +5900,29 @@ async function main() {
       },
       report: (request, entries) => {
         for (const [stage, entry] of entries) {
-          process.stdout.write(
-            `AEAT one-cent-remainder ${stage} result: ${outageFlagEvidenceJson(oneCentRemainderSummary(stage, entry), identities)}\n`,
-          );
+          print(`${stage} result`, stagedSummary(probe, stage, entry));
         }
-        process.stdout.write(
-          `AEAT one-cent-remainder ${request.stages.join("+")}: ${outageFlagEvidenceJson(request, identities)}\n`,
-        );
+        print(request.stages.join("+"), request);
       },
-      reportConsulta: (stage, entry) => {
-        process.stdout.write(
-          `AEAT one-cent-remainder ${stage} consulta: ${outageFlagEvidenceJson(entry, identities)}\n`,
-        );
-      },
+      reportConsulta: (stage, entry) => print(`${stage} consulta`, entry),
     });
+    print("complete", evidence);
+    if (!stagedPassed(probe, evidence)) process.exitCode = 1;
+  };
+
+  if (mode === "one-cent-remainder") {
     process.stdout.write(
-      `AEAT one-cent-remainder complete: ${outageFlagEvidenceJson(evidence, identities)}\n`,
+      'AEAT one-cent-remainder expectation: every record Correcto except case F\'s last record and case G, which are reported only. Each case is its own installation and chain, one record per request, every record dated today. A is a full invoice of 37.00 (33.64 + 3.36 at 10%) to customer A, its R1 "I" by differences of -33.60 + -3.35 naming it, an R1 "I" crediting the rest, -0.04 + -0.01, naming it, then a new full invoice of 0.04 + 0.01 at 10% to customer B. B is a receipt of 0.31 (0.30 + 0.01 at 4%) and its R5 "I" by differences of -0.14 + 0.00 naming it. C is a receipt of 37.00 (33.64 + 3.36 at 10%) and an R5 "S" restating it to 0.04 + 0.01, rectified 33.64 + 3.36. D is a receipt of 0.05 + 0.00 at 10%: AEAT accepted it as Correcto in run 48279123349, though 0.05 at 10% rounds to 0.01 of VAT. E is a receipt of ten 1.00 lines at 21%, stored line by line as 8.30 + 1.70, its R5 "I" by differences of -8.07 + -1.69 (a give-back of 9.76) naming it, its R5 "I" by differences of -0.01 + 0.00 (a give-back of 0.01) naming it, then an R5 "S" restating it to what is left, 0.22 + 0.01, rectified 8.30 + 1.70. F is an advance receipt of 1.18 (1.13 + 0.05 at 4%), then the final receipt of five 0.37 dishes less the advance, 0.67 (0.64 + 0.03 at 4%), its R5 "I" by differences of -0.51 + -0.02 (a give-back of 0.53) naming it, then its R5 "I" by differences of 0.00 + -0.01 (a give-back of 0.01) naming it. G is a receipt of 40.00 + 0.00 at 21%, a zero VAT where 40.00 at 21% is 8.40, inside AEAT\'s 10.00 tolerance. AEAT accepted F\'s last record as Correcto in run 48279123349 and has not been asked about G; for both, read EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro, and what its lookup found. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. The run refuses before sending anything if customer B\'s tax number (AEAT_TEST_SECOND_CUSTOMER_NIF) is missing, fails the library\'s tax-number check, or is the issuer\'s or customer A\'s. Exit 0 only when every record but F\'s last and G is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, F\'s last and G included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
-    if (!oneCentRemainderPassed(evidence)) process.exitCode = 1;
+    await runStagedProbe(ONE_CENT_REMAINDER, oneCentRemainderCustomerB);
+    return;
+  }
+
+  if (mode === "small-substitutions") {
+    process.stdout.write(
+      "AEAT small-substitutions expectation: every record Correcto except case C's, which is reported only. Each case is its own installation and chain, one record per request, every record dated today. A is a receipt of three 3.00 beers, 9.00, stored line by line as 8.19 + 0.81 at 10%, and an R5 \"S\" naming it and restating it to 0.05 + 0.00, rectified 8.19 + 0.81. B is a receipt of ten 1.20 coffees, 12.00, stored line by line as 9.90 + 2.10 at 21%, and an R5 \"S\" naming it and restating it to 0.00 + 0.01, rectified 9.90 + 2.10. C is the final receipt of seven 0.50 dishes less an advance of 3.46 (3.15 + 0.31 at 10%), leaving 0.04 (0.00 + 0.04 at 10%); the advance's own receipt is not sent. C asks whether AEAT takes a receipt with VAT on a 0.00 base; a refusal does not fail the run, so whatever the exit status read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro, and what its lookup found. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record but C's is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, C's included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n",
+    );
+    await runStagedProbe(SMALL_SUBSTITUTIONS);
     return;
   }
 

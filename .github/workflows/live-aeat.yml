@@ -41,6 +41,7 @@ on:
           - advance-back-out
           - reopen-increases
           - one-cent-remainder
+          - small-substitutions
           - full-invoice-changes
           - credit-then-full-invoice
           - refused-credit-replacement
