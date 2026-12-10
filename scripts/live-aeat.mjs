@@ -2415,6 +2415,7 @@ function submitStagedProbe(probe, client, cabecera, options, hooks) {
       cases: probe.cases,
       build: (...args) => buildStagedRecords(probe, ...args),
       expected: (stage) => stagedExpected(probe, stage),
+      stopCaseOnMismatch: probe.stopCaseOnMismatch,
     },
     hooks,
   );
@@ -2453,19 +2454,19 @@ const SMALL_SUBSTITUTIONS = {
       rectified: ["8.19", "0.81"],
     },
     caseBReceipt: {
-      record: "receipt of ten 1.20 coffees, 12.00, 9.90 + 2.10 at 21% (F2)",
+      record: "receipt of two 18.00 cakes, 36.00, 32.72 + 3.28 at 10% (F2)",
       end: "BR",
       type: "F2",
-      lines: [["21.00", "9.90", "2.10"]],
+      lines: [["10.00", "32.72", "3.28"]],
     },
     caseBRestatement: {
       record:
-        "receipt restated to 0.01, 0.00 + 0.01 at 21%, naming the receipt, rectified 9.90 + 2.10 (R5 S)",
+        "receipt restated to 0.01, 0.00 + 0.01 at 10%, naming the receipt, rectified 32.72 + 3.28 (R5 S)",
       end: "BS",
       type: "R5",
       names: "caseBReceipt",
-      lines: [["21.00", "0.00", "0.01"]],
-      rectified: ["9.90", "2.10"],
+      lines: [["10.00", "0.00", "0.01"]],
+      rectified: ["32.72", "3.28"],
     },
     caseCReceipt: {
       record:
@@ -2483,6 +2484,7 @@ const SMALL_SUBSTITUTIONS = {
   ],
   tag: "CI-SSB",
   title: "Small substitutions probe",
+  stopCaseOnMismatch: true,
 };
 
 const WHOLE_INVOICE = [
@@ -5920,7 +5922,7 @@ async function main() {
 
   if (mode === "small-substitutions") {
     process.stdout.write(
-      "AEAT small-substitutions expectation: every record Correcto except case C's, which is reported only. Each case is its own installation and chain, one record per request, every record dated today. A is a receipt of three 3.00 beers, 9.00, stored line by line as 8.19 + 0.81 at 10%, and an R5 \"S\" naming it and restating it to 0.05 + 0.00, rectified 8.19 + 0.81. B is a receipt of ten 1.20 coffees, 12.00, stored line by line as 9.90 + 2.10 at 21%, and an R5 \"S\" naming it and restating it to 0.00 + 0.01, rectified 9.90 + 2.10. C is the final receipt of seven 0.50 dishes less an advance of 3.46 (3.15 + 0.31 at 10%), leaving 0.04 (0.00 + 0.04 at 10%); the advance's own receipt is not sent. C asks whether AEAT takes a receipt with VAT on a 0.00 base; a refusal does not fail the run, so whatever the exit status read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro, and what its lookup found. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record but C's is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, C's included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n",
+      "AEAT small-substitutions expectation: every record Correcto except case C's, which is reported only. Each case is its own installation and chain, one record per request, every record dated today. A is a receipt of three 3.00 beers, 9.00, stored line by line as 8.19 + 0.81 at 10%, and an R5 \"S\" naming it and restating it to 0.05 + 0.00, rectified 8.19 + 0.81. B is a receipt of two 18.00 cakes, 36.00, stored line by line as 32.72 + 3.28 at 10%, and an R5 \"S\" naming it and restating it to 0.00 + 0.01, rectified 32.72 + 3.28. C is the final receipt of seven 0.50 dishes less an advance of 3.46 (3.15 + 0.31 at 10%), leaving 0.04 (0.00 + 0.04 at 10%); the advance's own receipt is not sent. C asks whether AEAT takes a receipt with VAT on a 0.00 base; a refusal does not fail the run, so whatever the exit status read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro, and what its lookup found. If A's or B's receipt is answered anything but Correcto, its correction is not sent, its result line says \"not sent\", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record but C's is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, C's included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n",
     );
     await runStagedProbe(SMALL_SUBSTITUTIONS);
     return;
