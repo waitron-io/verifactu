@@ -356,11 +356,18 @@ export function outageFlagEvidenceJson(evidence, identities) {
           "giu",
         ),
     );
-  return JSON.stringify(evidence, (_key, value) =>
-    typeof value === "string"
-      ? patterns.reduce((text, pattern) => text.replace(pattern, "[identity]"), value)
-      : value,
-  );
+  // AEAT's reply names the presenter (NIFPresentador), who need not be a configured party.
+  const presenter =
+    /(<(?:[\w.-]+:)?NIFPresentador\b[^>]*>)[\s\S]*?(<\/(?:[\w.-]+:)?NIFPresentador\s*>)/gu;
+  return JSON.stringify(evidence, (key, value) => {
+    if (key === "NIFPresentador" && value !== undefined) return "[identity]";
+    return typeof value === "string"
+      ? patterns.reduce(
+          (text, pattern) => text.replace(pattern, "[identity]"),
+          value.replace(presenter, "$1[identity]$2"),
+        )
+      : value;
+  });
 }
 
 export async function submitOutageFlagProbe(

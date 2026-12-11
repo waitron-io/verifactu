@@ -4434,6 +4434,47 @@ test("outage evidence redacts a numeric XML reference to another letter case of 
   });
 });
 
+test("outage evidence redacts the presenter's tax number even when it is no configured identity", () => {
+  const evidence = {
+    response: {
+      DatosPresentacion: {
+        NIFPresentador: "22222222J",
+        TimestampPresentacion: "2026-12-11T10:00:00+01:00",
+      },
+      EstadoEnvio: "Correcto",
+      RespuestaLinea: [{ IDFactura: { NumSerieFactura: "SGB-A-1" } }],
+    },
+    rawReply:
+      "<tikR:DatosPresentacion><tik:NIFPresentador>22222222J</tik:NIFPresentador>" +
+      "<tik:TimestampPresentacion>2026-12-11T10:00:00+01:00</tik:TimestampPresentacion>" +
+      "</tikR:DatosPresentacion><tikR:EstadoEnvio>Correcto</tikR:EstadoEnvio>" +
+      "<NIFPresentador>22222222J</NIFPresentador>" +
+      '<sf:NIFPresentador xmlns:sf="urn:x">&#50;2222222J</sf:NIFPresentador>' +
+      "<tik:NumSerieFactura>SGB-A-1</tik:NumSerieFactura>",
+  };
+  for (const identities of [["B00000000", "Issuer Name"], []]) {
+    const value = live.outageFlagEvidenceJson(evidence, identities);
+    assert.doesNotMatch(value, /22222222J|&#50;2222222J/u);
+    assert.deepEqual(JSON.parse(value), {
+      response: {
+        DatosPresentacion: {
+          NIFPresentador: "[identity]",
+          TimestampPresentacion: "2026-12-11T10:00:00+01:00",
+        },
+        EstadoEnvio: "Correcto",
+        RespuestaLinea: [{ IDFactura: { NumSerieFactura: "SGB-A-1" } }],
+      },
+      rawReply:
+        "<tikR:DatosPresentacion><tik:NIFPresentador>[identity]</tik:NIFPresentador>" +
+        "<tik:TimestampPresentacion>2026-12-11T10:00:00+01:00</tik:TimestampPresentacion>" +
+        "</tikR:DatosPresentacion><tikR:EstadoEnvio>Correcto</tikR:EstadoEnvio>" +
+        "<NIFPresentador>[identity]</NIFPresentador>" +
+        '<sf:NIFPresentador xmlns:sf="urn:x">[identity]</sf:NIFPresentador>' +
+        "<tik:NumSerieFactura>SGB-A-1</tik:NumSerieFactura>",
+    });
+  }
+});
+
 for (const outcome of ["expected", "fresh-warning", "transport-failure"]) {
   test(`outage CLI prints expectations first, redacts configured identities and exits for ${outcome}`, () => {
     const target = new URL("./live-aeat.mjs", import.meta.url).href;
