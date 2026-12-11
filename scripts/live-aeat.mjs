@@ -2498,7 +2498,7 @@ function advanceGiveBack(letter, total, vat) {
   return {
     [`case${letter}Receipt`]: { ...ADVANCE_FINAL_RECEIPT, end: `${letter}R` },
     [`case${letter}Restatement`]: {
-      record: `final receipt restated to ${total}, 0.45 + ${vat} at 10%, naming it, rectified 0.45 + 0.05 (R5 S)`,
+      record: `final receipt restated to ${total}, 0.45 + ${vat} at 10%, naming the final receipt, rectified 0.45 + 0.05 (R5 S)`,
       end: `${letter}S`,
       type: "R5",
       names: `case${letter}Receipt`,
@@ -5963,7 +5963,7 @@ async function main() {
 
   if (mode === "advance-small-give-backs") {
     process.stdout.write(
-      'AEAT advance-small-give-backs expectation: every record Correcto. Each case is its own installation and chain, one record per request, every record dated today. Both cases start with the final receipt of twelve 5.00 dishes less an advance of 59.50 (54.09 + 5.41 at 10%), leaving 0.50, 0.45 + 0.05 at 10%; the advance\'s own receipt is not sent. A then sends an R5 "S" naming that receipt and restating it to 0.49, 0.45 + 0.04 at 10%, rectified 0.45 + 0.05: a give-back of 0.01. B then sends an R5 "S" naming that receipt and restating it to 0.46, 0.45 + 0.01 at 10%, rectified 0.45 + 0.05: a give-back of 0.04. If a case\'s receipt is answered anything but Correcto, its correction is not sent, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
+      'AEAT advance-small-give-backs expectation: every record Correcto. Each case is its own installation and chain, one record per request, every record dated today. Both cases start with the final receipt of twelve 5.00 dishes less an advance of 59.50, leaving 0.50, 0.45 + 0.05 at 10%; the advance\'s own receipt is not sent. A then sends an R5 "S" naming that receipt and restating it to 0.49, 0.45 + 0.04 at 10%, rectified 0.45 + 0.05: a give-back of 0.01. B then sends an R5 "S" naming that receipt and restating it to 0.46, 0.45 + 0.01 at 10%, rectified 0.45 + 0.05: a give-back of 0.04. If a case\'s receipt is answered anything but Correcto, its correction is not sent, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(ADVANCE_SMALL_GIVE_BACKS);
     return;
