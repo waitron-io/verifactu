@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Require fast-xml-parser 5.12.1 or later. Earlier versions fall in the vulnerable ranges of two
+  security advisories: GHSA-474x-hrwr-fgx4 (slow scanning of unterminated stop-node tags, fixed
+  in 5.12.0) and GHSA-7cfw-w2rf-f3jc (slow attribute scanning in its XML validator, fixed in
+  5.12.1).
+
 ## 0.3.0 — 2026-12-09
 
 - Breaking: Remove support for AEAT's service for records sent when AEAT demands them
