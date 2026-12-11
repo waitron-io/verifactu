@@ -5,6 +5,8 @@ This site explains how you build, validate, submit, and query Veri*Factu records
 `src/content/docs/en/` and `src/content/docs/es/`. The API reference is generated from the
 library's TypeScript comments during the build.
 
+The site needs Node 22.23.4 or later, the oldest Node its version of Astro supports.
+
 From the repository root, build the library first. The runnable example check imports its
 compiled files:
 
