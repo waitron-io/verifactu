@@ -2487,6 +2487,38 @@ const SMALL_SUBSTITUTIONS = {
   stopCaseOnMismatch: true,
 };
 
+const ADVANCE_FINAL_RECEIPT = {
+  record:
+    "final receipt of twelve 5.00 dishes less an advance of 59.50, 0.50, 0.45 + 0.05 at 10% (F2)",
+  type: "F2",
+  lines: [["10.00", "0.45", "0.05"]],
+};
+
+function advanceGiveBack(letter, total, vat) {
+  return {
+    [`case${letter}Receipt`]: { ...ADVANCE_FINAL_RECEIPT, end: `${letter}R` },
+    [`case${letter}Restatement`]: {
+      record: `final receipt restated to ${total}, 0.45 + ${vat} at 10%, naming it, rectified 0.45 + 0.05 (R5 S)`,
+      end: `${letter}S`,
+      type: "R5",
+      names: `case${letter}Receipt`,
+      lines: [["10.00", "0.45", vat]],
+      rectified: ["0.45", "0.05"],
+    },
+  };
+}
+
+const ADVANCE_SMALL_GIVE_BACKS = {
+  stages: { ...advanceGiveBack("A", "0.49", "0.04"), ...advanceGiveBack("B", "0.46", "0.01") },
+  cases: [
+    [["caseAReceipt"], ["caseARestatement"]],
+    [["caseBReceipt"], ["caseBRestatement"]],
+  ],
+  tag: "CI-ASG",
+  title: "Advance small give-backs probe",
+  stopCaseOnMismatch: true,
+};
+
 const WHOLE_INVOICE = [
   ["10.00", "20.00", "2.00"],
   ["21.00", "10.00", "2.10"],
@@ -5526,6 +5558,7 @@ async function main() {
       "reopen-increases",
       "one-cent-remainder",
       "small-substitutions",
+      "advance-small-give-backs",
       "full-invoice-changes",
       "credit-then-full-invoice",
       "refused-credit-replacement",
@@ -5925,6 +5958,14 @@ async function main() {
       "AEAT small-substitutions expectation: every record Correcto except case C's, which is reported only. Each case is its own installation and chain, one record per request, every record dated today. A is a receipt of three 3.00 beers, 9.00, stored line by line as 8.19 + 0.81 at 10%, and an R5 \"S\" naming it and restating it to 0.05 + 0.00, rectified 8.19 + 0.81. B is a receipt of two 18.00 cakes, 36.00, stored line by line as 32.72 + 3.28 at 10%, and an R5 \"S\" naming it and restating it to 0.00 + 0.01, rectified 32.72 + 3.28. C is the final receipt of seven 0.50 dishes less an advance of 3.46 (3.15 + 0.31 at 10%), leaving 0.04 (0.00 + 0.04 at 10%); the advance's own receipt is not sent. C asks whether AEAT takes a receipt with VAT on a 0.00 base; a refusal does not fail the run, so whatever the exit status read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro, and what its lookup found. If A's or B's receipt is answered anything but Correcto, its correction is not sent, its result line says \"not sent\", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record but C's is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, C's included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n",
     );
     await runStagedProbe(SMALL_SUBSTITUTIONS);
+    return;
+  }
+
+  if (mode === "advance-small-give-backs") {
+    process.stdout.write(
+      'AEAT advance-small-give-backs expectation: every record Correcto. Each case is its own installation and chain, one record per request, every record dated today. Both cases start with the final receipt of twelve 5.00 dishes less an advance of 59.50 (54.09 + 5.41 at 10%), leaving 0.50, 0.45 + 0.05 at 10%; the advance\'s own receipt is not sent. A then sends an R5 "S" naming that receipt and restating it to 0.49, 0.45 + 0.04 at 10%, rectified 0.45 + 0.05: a give-back of 0.01. B then sends an R5 "S" naming that receipt and restating it to 0.46, 0.45 + 0.01 at 10%, rectified 0.45 + 0.05: a give-back of 0.04. If a case\'s receipt is answered anything but Correcto, its correction is not sent, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
+    );
+    await runStagedProbe(ADVANCE_SMALL_GIVE_BACKS);
     return;
   }
 
