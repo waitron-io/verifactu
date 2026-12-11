@@ -42,6 +42,7 @@ on:
           - reopen-increases
           - one-cent-remainder
           - small-substitutions
+          - advance-small-give-backs
           - full-invoice-changes
           - credit-then-full-invoice
           - refused-credit-replacement
