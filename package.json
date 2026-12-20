@@ -56,8 +56,8 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@inoguerols/verifactu": "1.5.3",
-    "@stryker-mutator/core": "^10.0.0",
-    "@stryker-mutator/vitest-runner": "^10.0.0",
+    "@stryker-mutator/core": "10.1.1",
+    "@stryker-mutator/vitest-runner": "10.1.1",
     "@types/node": "^26.0.0",
     "@vitest/coverage-v8": "^4.1.12",
     "@xmldom/xmldom": "0.9.12",
