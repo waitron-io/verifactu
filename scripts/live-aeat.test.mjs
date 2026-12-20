@@ -10330,6 +10330,52 @@ const REOPEN_SPLITS_RECORDS = {
   caseMReceipt: ["F2", undefined, [["10.00", "12.73", "1.27"]], undefined],
   caseMCorrection: ["R5", "I", [["10.00", "-2.73", "-0.27"]], undefined],
   caseMZero: ["R5", "I", [["10.00", "0.00", "0.00"]], undefined],
+  caseNInvoice: [
+    "F1",
+    undefined,
+    [
+      ["10.00", "20.00", "2.00"],
+      ["21.00", "10.00", "2.10"],
+    ],
+    undefined,
+  ],
+  caseNRestatement: [
+    "R1",
+    "S",
+    [
+      ["10.00", "15.00", "1.50"],
+      ["21.00", "10.00", "2.10"],
+    ],
+    ["30.00", "4.10"],
+  ],
+  caseOInvoice: [
+    "F1",
+    undefined,
+    [
+      ["10.00", "20.00", "2.00"],
+      ["21.00", "10.00", "2.10"],
+    ],
+    undefined,
+  ],
+  caseOCredit: [
+    "R4",
+    "I",
+    [
+      ["10.00", "-20.00", "-2.00"],
+      ["21.00", "-10.00", "-2.10"],
+    ],
+    undefined,
+  ],
+  caseOFirstReissue: [
+    "F1",
+    undefined,
+    [
+      ["10.00", "10.00", "1.00"],
+      ["21.00", "10.00", "2.10"],
+    ],
+    undefined,
+  ],
+  caseOSecondReissue: ["F1", undefined, [["10.00", "10.00", "1.00"]], undefined],
 };
 
 test("reopen-splits is a reachable live CLI mode listed in the workflow", () => {
@@ -10390,3 +10436,67 @@ for (const [refuseAt, status] of [
     }
   });
 }
+
+for (const [refuseAt, refused, unsent] of [
+  [10, "caseNInvoice", ["caseNRestatement"]],
+  [13, "caseOCredit", ["caseOFirstReissue", "caseOSecondReissue"]],
+]) {
+  test(`reopen-splits sends nothing more in a case once ${refused} is refused, and exits 1`, () => {
+    const run = reopenSplitsCli(refuseAt);
+    assert.equal(run.status, 1, run.stderr + run.stdout);
+    const lines = run.stdout.trim().split("\n");
+    assert.match(
+      lines[0],
+      /^AEAT reopen-splits expectation: .*\(a\).*\(b\).*\(l\).*\(m\).*\(n\).*\(o\)/,
+    );
+    const evidence = JSON.parse(
+      lines.find((line) => line.startsWith("AEAT reopen-splits complete: ")).slice(29),
+    );
+    assert.equal(evidence.incomplete, false);
+    assert.equal(evidence[refused].line.EstadoRegistro, "Incorrecto");
+    assert.equal(evidence[refused].matchesExpectation, false);
+    for (const stage of unsent) {
+      assert.deepEqual(evidence[stage], { notSent: NOT_SENT, matchesExpectation: false }, stage);
+      assert.equal(evidence.consulta[stage], undefined, stage);
+    }
+    for (const stage of Object.keys(REOPEN_SPLITS_RECORDS)) {
+      if (stage === refused || unsent.includes(stage)) continue;
+      assert.equal(evidence[stage].line.EstadoRegistro, "Correcto", stage);
+    }
+  });
+}
+
+test("reopen-splits sends (n) and (o) to customer A, and (o)'s new full invoices add up to the original", () => {
+  const run = reopenSplitsCli(0);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const lines = run.stdout.trim().split("\n");
+  const evidence = JSON.parse(
+    lines.find((line) => line.startsWith("AEAT reopen-splits complete: ")).slice(29),
+  );
+  const customerA = evidence.caseAInvoice.record.Destinatarios;
+  assert.notEqual(customerA, undefined);
+  for (const stage of [
+    "caseNInvoice",
+    "caseNRestatement",
+    "caseOInvoice",
+    "caseOCredit",
+    "caseOFirstReissue",
+    "caseOSecondReissue",
+  ]) {
+    assert.deepEqual(evidence[stage].record.Destinatarios, customerA, stage);
+  }
+  const total = (stage) => evidence[stage].record.ImporteTotal;
+  assert.equal(total("caseNRestatement"), "28.60");
+  assert.equal(total("caseOCredit"), "-34.10");
+  assert.equal(
+    (Number(total("caseOFirstReissue")) + Number(total("caseOSecondReissue"))).toFixed(2),
+    total("caseOInvoice"),
+  );
+  assert.equal(total("caseOInvoice"), "34.10");
+  const installations = new Set(
+    Object.keys(REOPEN_SPLITS_RECORDS).map(
+      (stage) => evidence[stage].record.SistemaInformatico.NumeroInstalacion,
+    ),
+  );
+  assert.equal(installations.size, 6);
+});

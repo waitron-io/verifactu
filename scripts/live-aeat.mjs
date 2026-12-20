@@ -2617,12 +2617,48 @@ const REOPEN_SPLITS = {
       lines: [["10.00", "0.00", "0.00"]],
       state: null,
     },
+    caseNInvoice: { ...FULL_INVOICE, end: "NF" },
+    caseNRestatement: {
+      record:
+        "restatement lower, to 28.60, one 11.00 dish's price lowered to 5.50 (15.00 + 1.50 at 10%, 10.00 + 2.10 at 21%), naming the full invoice, rectified 30.00 + 4.10, customer A's tax number under its registered name (R1 S)",
+      end: "NS",
+      type: "R1",
+      names: "caseNInvoice",
+      lines: [
+        ["10.00", "15.00", "1.50"],
+        ["21.00", "10.00", "2.10"],
+      ],
+      rectified: WHOLE_INVOICE_RECTIFIED,
+    },
+    caseOInvoice: { ...FULL_INVOICE, end: "OF" },
+    caseOCredit: {
+      ...creditToZero("R4", "caseOInvoice"),
+      record:
+        "credit to zero, -34.10, by differences naming the full invoice, every group negated, customer A's tax number under its registered name (R4 I)",
+      end: "OI",
+    },
+    caseOFirstReissue: {
+      record:
+        "new full invoice to customer A of 23.10, 11.00 at 10% and 12.10 at 21%, the first part of the split (F1)",
+      end: "O1",
+      type: "F1",
+      lines: LESS_ONE_DISH,
+    },
+    caseOSecondReissue: {
+      record:
+        "new full invoice to customer A of 11.00, 10.00 + 1.00 at 10%, the second part of the split; with the first, 34.10 (F1)",
+      end: "O2",
+      type: "F1",
+      lines: [["10.00", "10.00", "1.00"]],
+    },
   },
   cases: [
     [["caseAInvoice"], ["caseARestatement"]],
     [["caseBInvoice"], ["caseBRestatement"]],
     [["caseLReceipt"], ["caseLRestatement"]],
     [["caseMReceipt"], ["caseMCorrection"], ["caseMZero"]],
+    [["caseNInvoice"], ["caseNRestatement"]],
+    [["caseOInvoice"], ["caseOCredit"], ["caseOFirstReissue"], ["caseOSecondReissue"]],
   ],
   tag: "CI-RSP",
   title: "Reopen splits probe",
@@ -6053,7 +6089,7 @@ async function main() {
 
   if (mode === "reopen-splits") {
     process.stdout.write(
-      'AEAT reopen-splits expectation: cases (a), (b) and (l) every record Correcto; case (m) reported only, though Correcto is expected. Each case is its own installation and chain, one record per request, every record dated today. (a) is a full invoice (F1) of 34.10, 22.00 at 10% and 12.10 at 21%, to customer A\'s tax number under its registered name, then an R4 "S" naming it and restating it one dish lower, to 23.10 (11.00 at 10% and 12.10 at 21%), rectified 30.00 + 4.10, to the same customer: a split alone on a reopened full invoice. (b) is the same full invoice, then an R4 "S" naming it and restating it to the 21% dish alone, 12.10, after two dishes moved off: the 10% rate is left out of Desglose and counted in the rectified 30.00 + 4.10, to the same customer. (l) is a receipt (F2) of 14.00, 12.73 + 1.27 at 10%, then an R5 "S" naming it with the receipt\'s own figures, rectified 12.73 + 1.27: a set-menu dish leaving a reopened bill at an unchanged price. (m) is the same receipt, an R5 "I" of -3.00 by differences (-2.73 + -0.27 at 10%) naming it, then an R5 "I" by differences naming the receipt whose only group is 0.00 + 0.00 at 10%: it shows whether AEAT accepts a correction of nothing. If an (a), (b) or (l) record is answered anything but Correcto, its case sends nothing more, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record of (a), (b) and (l) is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, (m)\'s included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
+      'AEAT reopen-splits expectation: cases (a), (b), (l), (n) and (o) every record Correcto; case (m) reported only, though Correcto is expected. Each case is its own installation and chain, one record per request, every record dated today. (a) is a full invoice (F1) of 34.10, 22.00 at 10% and 12.10 at 21%, to customer A\'s tax number under its registered name, then an R4 "S" naming it and restating it one dish lower, to 23.10 (11.00 at 10% and 12.10 at 21%), rectified 30.00 + 4.10, to the same customer: a split alone on a reopened full invoice. (b) is the same full invoice, then an R4 "S" naming it and restating it to the 21% dish alone, 12.10, after two dishes moved off: the 10% rate is left out of Desglose and counted in the rectified 30.00 + 4.10, to the same customer. (l) is a receipt (F2) of 14.00, 12.73 + 1.27 at 10%, then an R5 "S" naming it with the receipt\'s own figures, rectified 12.73 + 1.27: a set-menu dish leaving a reopened bill at an unchanged price. (m) is the same receipt, an R5 "I" of -3.00 by differences (-2.73 + -0.27 at 10%) naming it, then an R5 "I" by differences naming the receipt whose only group is 0.00 + 0.00 at 10%: it shows whether AEAT accepts a correction of nothing. (n) is the same full invoice as (a), then an R1 "S" naming it and restating it lower with an amount changed, one 11.00 dish\'s price lowered to 5.50, to 28.60 (16.50 at 10% and 12.10 at 21%), rectified 30.00 + 4.10, to the same customer: a split with an amount changed. (o) is the same full invoice, then an R4 "I" by differences naming it and taking it to zero, every group negated (-20.00 + -2.00 at 10% and -10.00 + -2.10 at 21%), then two new full invoices (F1) to the same customer whose totals add up to the original: 23.10 (11.00 at 10% and 12.10 at 21%) and 11.00 (10.00 + 1.00 at 10%). If an (a), (b), (l), (n) or (o) record is answered anything but Correcto, its case sends nothing more, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record of (a), (b), (l), (n) and (o) is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, (m)\'s included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(REOPEN_SPLITS);
     return;
