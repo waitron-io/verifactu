@@ -3292,7 +3292,7 @@ describe("validate — AEAT §3.1.3.14–15.8", () => {
     { Impuesto: "03", OperacionExenta: "E7" },
     { Impuesto: "03", OperacionExenta: "E8" },
   ] satisfies Array<Partial<DetalleDesglose>>)(
-    "§3.1.3.15.6.5 accepts a permitted regime-07 operation: %o",
+    "§3.1.3.15.6.5 accepts a permitted regime-07 operation %# %o",
     (operation) => {
       expect(codes(withDetail({ ClaveRegimen: "07", ...operation }))).not.toContain(
         "REGIMEN_07_OPERATION",
