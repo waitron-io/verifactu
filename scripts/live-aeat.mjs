@@ -2351,7 +2351,7 @@ const ONE_CENT_REMAINDER = {
   title: "One cent remainder probe",
 };
 
-const STAGED_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF" };
+const STAGED_SERIES = { F2: "FS", F1: "FF", R5: "RS", R1: "RF", R4: "R4" };
 
 function buildStagedRecords({ stages: specs, tag, title }, options, stages, now, chain) {
   const base = buildTestRecord({ ...options, now });
@@ -2554,6 +2554,80 @@ const ADVANCE_OFF_INVOICE = [
   ["10.00", "109.09", "10.91"],
   ["21.00", "-24.79", "-5.21"],
 ];
+
+const FOURTEEN_AT_TEN = {
+  record: "receipt of 14.00, 12.73 + 1.27 at 10% (F2)",
+  type: "F2",
+  lines: [["10.00", "12.73", "1.27"]],
+};
+
+const REOPEN_SPLITS = {
+  stages: {
+    caseAInvoice: { ...FULL_INVOICE, end: "AF" },
+    caseARestatement: {
+      record:
+        "restatement one dish lower, to 23.10, naming the full invoice, rectified 30.00 + 4.10, customer A's tax number under its registered name (R4 S)",
+      end: "AS",
+      type: "R4",
+      names: "caseAInvoice",
+      lines: LESS_ONE_DISH,
+      rectified: WHOLE_INVOICE_RECTIFIED,
+    },
+    caseBInvoice: { ...FULL_INVOICE, end: "BF" },
+    caseBRestatement: {
+      record:
+        "restatement to the 21% dish alone, 12.10, the 10% rate left out, naming the full invoice, rectified 30.00 + 4.10, customer A's tax number under its registered name (R4 S)",
+      end: "BS",
+      type: "R4",
+      names: "caseBInvoice",
+      lines: [["21.00", "10.00", "2.10"]],
+      rectified: WHOLE_INVOICE_RECTIFIED,
+    },
+    caseLReceipt: { ...FOURTEEN_AT_TEN, end: "LR" },
+    caseLRestatement: {
+      record:
+        "restatement with the receipt's own figures, 12.73 + 1.27 at 10%, naming the receipt, rectified 12.73 + 1.27 (R5 S)",
+      end: "LS",
+      type: "R5",
+      names: "caseLReceipt",
+      lines: FOURTEEN_AT_TEN.lines,
+      rectified: ["12.73", "1.27"],
+    },
+    caseMReceipt: {
+      ...FOURTEEN_AT_TEN,
+      record: `${FOURTEEN_AT_TEN.record}, reported only`,
+      end: "MR",
+      state: null,
+    },
+    caseMCorrection: {
+      record:
+        "correction of -3.00 by differences, -2.73 + -0.27 at 10%, naming the receipt, reported only (R5 I)",
+      end: "MI",
+      type: "R5",
+      names: "caseMReceipt",
+      lines: [["10.00", "-2.73", "-0.27"]],
+      state: null,
+    },
+    caseMZero: {
+      record:
+        "correction of 0.00 by differences, 0.00 + 0.00 at 10%, naming the receipt, reported only (R5 I)",
+      end: "MZ",
+      type: "R5",
+      names: "caseMReceipt",
+      lines: [["10.00", "0.00", "0.00"]],
+      state: null,
+    },
+  },
+  cases: [
+    [["caseAInvoice"], ["caseARestatement"]],
+    [["caseBInvoice"], ["caseBRestatement"]],
+    [["caseLReceipt"], ["caseLRestatement"]],
+    [["caseMReceipt"], ["caseMCorrection"], ["caseMZero"]],
+  ],
+  tag: "CI-RSP",
+  title: "Reopen splits probe",
+  stopCaseOnMismatch: true,
+};
 
 function creditToZero(type, names) {
   return {
@@ -5566,6 +5640,7 @@ async function main() {
       "one-cent-remainder",
       "small-substitutions",
       "advance-small-give-backs",
+      "reopen-splits",
       "full-invoice-changes",
       "credit-then-full-invoice",
       "refused-credit-replacement",
@@ -5973,6 +6048,14 @@ async function main() {
       'AEAT advance-small-give-backs expectation: every record Correcto. Each case is its own installation and chain, one record per request, every record dated today. Both cases start with the final receipt of twelve 5.00 dishes less an advance of 59.50, leaving 0.50, 0.45 + 0.05 at 10%; the advance\'s own receipt is not sent. A then sends an R5 "S" naming that receipt and restating it to 0.49, 0.45 + 0.04 at 10%, rectified 0.45 + 0.05: a give-back of 0.01. B then sends an R5 "S" naming that receipt and restating it to 0.46, 0.45 + 0.01 at 10%, rectified 0.45 + 0.05: a give-back of 0.04. If a case\'s receipt is answered anything but Correcto, its correction is not sent, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(ADVANCE_SMALL_GIVE_BACKS);
+    return;
+  }
+
+  if (mode === "reopen-splits") {
+    process.stdout.write(
+      'AEAT reopen-splits expectation: cases (a), (b) and (l) every record Correcto; case (m) reported only, though Correcto is expected. Each case is its own installation and chain, one record per request, every record dated today. (a) is a full invoice (F1) of 34.10, 22.00 at 10% and 12.10 at 21%, to customer A\'s tax number under its registered name, then an R4 "S" naming it and restating it one dish lower, to 23.10 (11.00 at 10% and 12.10 at 21%), rectified 30.00 + 4.10, to the same customer: a split alone on a reopened full invoice. (b) is the same full invoice, then an R4 "S" naming it and restating it to the 21% dish alone, 12.10, after two dishes moved off: the 10% rate is left out of Desglose and counted in the rectified 30.00 + 4.10, to the same customer. (l) is a receipt (F2) of 14.00, 12.73 + 1.27 at 10%, then an R5 "S" naming it with the receipt\'s own figures, rectified 12.73 + 1.27: a set-menu dish leaving a reopened bill at an unchanged price. (m) is the same receipt, an R5 "I" of -3.00 by differences (-2.73 + -0.27 at 10%) naming it, then an R5 "I" by differences naming the receipt whose only group is 0.00 + 0.00 at 10%: it shows whether AEAT accepts a correction of nothing. If an (a), (b) or (l) record is answered anything but Correcto, its case sends nothing more, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record of (a), (b) and (l) is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, (m)\'s included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
+    );
+    await runStagedProbe(REOPEN_SPLITS);
     return;
   }
 
