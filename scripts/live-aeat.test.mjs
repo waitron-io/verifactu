@@ -10502,6 +10502,7 @@ test("reopen-splits sends (n) and (o) to customer A, and (o)'s new full invoices
 });
 
 test("early-resend sends inside the wait and still sends a delayed control after refusal", () => {
+  assert.match(readFileSync(".github/workflows/live-aeat.yml", "utf8"), /^ {10}- early-resend$/m);
   const run = modeCli(["early-resend"], "wait-2/20261021/7654321");
   assert.equal(run.status, 0, run.stderr);
   const replies = run.stdout

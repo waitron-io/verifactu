@@ -5771,14 +5771,14 @@ async function main() {
       try {
         reply = await client.submit(cabecera, [{ RegistroAlta: record }]);
       } catch (error) {
-        if (position !== 2 || error.kind !== "soap") throw error;
+        if (position !== 2 || !["soap", "http"].includes(error.kind)) throw error;
         console.log(
           JSON.stringify({
             position,
             elapsedMs,
             status: error.status,
             faultCode: error.faultCode,
-            faultReason: error.faultReason?.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]"),
+            message: error.message.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]"),
             TiempoEsperaEnvio: null,
           }),
         );
@@ -5792,10 +5792,11 @@ async function main() {
         JSON.stringify({
           position,
           elapsedMs,
-          EstadoEnvio,
-          EstadoRegistro,
+          EstadoEnvio: EstadoEnvio ?? null,
+          EstadoRegistro: EstadoRegistro ?? null,
           CodigoErrorRegistro: CodigoErrorRegistro ?? null,
-          DescripcionErrorRegistro: DescripcionErrorRegistro?.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]"),
+          DescripcionErrorRegistro:
+            DescripcionErrorRegistro?.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]") ?? null,
           TiempoEsperaEnvio: reply.TiempoEsperaEnvioRaw ?? null,
         }),
       );
