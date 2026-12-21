@@ -10500,3 +10500,27 @@ test("reopen-splits sends (n) and (o) to customer A, and (o)'s new full invoices
   );
   assert.equal(installations.size, 6);
 });
+
+test("early-resend sends inside the wait and still sends a delayed control after refusal", (t) => {
+  assert.match(readFileSync(".github/workflows/live-aeat.yml", "utf8"), /^ {10}- early-resend$/m);
+  const requests = capturedRequests(t);
+  const run = modeCli(["early-resend"], "wait-2/20261021/7654321", {}, requests.file);
+  assert.equal(run.status, 0, run.stderr);
+  const replies = run.stdout
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  assert.deepEqual(
+    replies.map((r) => r.EstadoRegistro),
+    ["Correcto", "Incorrecto", "Correcto"],
+  );
+  const [first, , third] = requests
+    .read()
+    .map((body) => parseEnvio(body).registros[0].RegistroAlta);
+  assert.equal(third.Encadenamiento.RegistroAnterior.Huella, first.Huella);
+  assert.equal(replies[0].DescripcionErrorRegistro, null);
+  assert.equal(replies[1].CodigoErrorRegistro, 1100);
+  assert.equal(replies[1].elapsedMs, 0);
+  assert.ok(Number(replies[0].TiempoEsperaEnvio) > 0);
+  assert.ok(replies[2].elapsedMs >= Number(replies[0].TiempoEsperaEnvio) * 1000);
+});

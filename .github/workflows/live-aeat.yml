@@ -43,6 +43,7 @@ on:
           - one-cent-remainder
           - small-substitutions
           - advance-small-give-backs
+          - early-resend
           - reopen-splits
           - full-invoice-changes
           - credit-then-full-invoice

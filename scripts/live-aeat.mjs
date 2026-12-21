@@ -5676,6 +5676,7 @@ async function main() {
       "one-cent-remainder",
       "small-substitutions",
       "advance-small-give-backs",
+      "early-resend",
       "reopen-splits",
       "full-invoice-changes",
       "credit-then-full-invoice",
@@ -5740,6 +5741,81 @@ async function main() {
   };
   const cabecera = submissionHeader(obligadoEmision);
   const runId = liveRunId(process.env, now);
+
+  if (mode === "early-resend") {
+    const options = {
+      nif,
+      name,
+      runId,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+    };
+    let previous;
+    let wait;
+    let received;
+    for (const position of [1, 2, 3]) {
+      if (position === 3) await waitForNextSubmission(wait);
+      const record = successorProbeAlta(
+        { ...options, now: new Date() },
+        "wait",
+        position,
+        previous,
+      );
+      assertValid(record);
+      const elapsedMs = received === undefined ? null : Date.now() - received;
+      if (position === 2 && elapsedMs >= wait * 1000)
+        throw new Error("Early submission window missed");
+      let reply;
+      try {
+        reply = await client.submit(cabecera, [{ RegistroAlta: record }]);
+      } catch (error) {
+        if (position !== 2 || !["soap", "http"].includes(error.kind)) throw error;
+        console.log(
+          JSON.stringify({
+            position,
+            elapsedMs,
+            status: error.status,
+            faultCode: error.faultCode ?? null,
+            detail:
+              error.faultCode || error.faultReason
+                ? error.bodyExcerpt?.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]")
+                : undefined,
+            message: error.message.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]"),
+            TiempoEsperaEnvio: null,
+          }),
+        );
+        received = Date.now();
+        continue;
+      }
+      received = Date.now();
+      const { EstadoEnvio, EstadoRegistro, CodigoErrorRegistro, DescripcionErrorRegistro } =
+        stateSubmissionEvidence(reply, record);
+      console.log(
+        JSON.stringify({
+          position,
+          elapsedMs,
+          EstadoEnvio: EstadoEnvio ?? null,
+          EstadoRegistro: EstadoRegistro ?? null,
+          CodigoErrorRegistro: CodigoErrorRegistro ?? null,
+          DescripcionErrorRegistro:
+            DescripcionErrorRegistro?.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]") ?? null,
+          TiempoEsperaEnvio: reply.TiempoEsperaEnvioRaw ?? null,
+        }),
+      );
+      if (position !== 2) assertSubmission(reply, record);
+      if (position === 1) {
+        wait = reply.TiempoEsperaEnvio;
+        if (!isSubmissionWait(wait) || !wait) throw new Error("No positive submission wait");
+      }
+      if (position === 2 && isSubmissionWait(reply.TiempoEsperaEnvio))
+        wait = Math.max(wait, reply.TiempoEsperaEnvio);
+      if (EstadoRegistro === "Correcto" || EstadoRegistro === "AceptadoConErrores")
+        previous = record;
+    }
+    return;
+  }
 
   if (mode === "handover-tail") {
     const probeOptions = {
