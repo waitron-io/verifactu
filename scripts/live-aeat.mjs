@@ -5777,7 +5777,11 @@ async function main() {
             position,
             elapsedMs,
             status: error.status,
-            faultCode: error.faultCode,
+            faultCode: error.faultCode ?? null,
+            detail:
+              error.faultCode || error.faultReason
+                ? error.bodyExcerpt?.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]")
+                : undefined,
             message: error.message.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]"),
             TiempoEsperaEnvio: null,
           }),
