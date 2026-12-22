@@ -2398,7 +2398,9 @@ function stagedSummary(probe, stage, entry) {
   return {
     case: stage[4],
     record: probe.stages[stage].record,
-    expected: stagedExpected(probe, stage)?.text ?? "reported only",
+    expected:
+      stagedExpected(probe, stage)?.text ??
+      (probe.stages[stage].asks === undefined ? "reported only" : "either answer is a finding"),
     ...answerSummary(entry),
   };
 }
@@ -2412,8 +2414,29 @@ function stagedPassed(probe, evidence) {
         (stage) =>
           evidence[stage]?.matchesExpectation === true &&
           evidence.consulta?.[stage]?.matchesExpectation === true,
-      )
+      ) &&
+    stagedFindings(probe, evidence).every(({ clear }) => clear)
   );
+}
+
+// Each question a probe asks, with AEAT's answer: clear when the reply was read and its lookup
+// agrees with it, whichever the answer is.
+function stagedFindings({ stages: specs }, evidence) {
+  return Object.entries(specs)
+    .filter(([, { asks }]) => asks !== undefined)
+    .map(([stage, { asks, record }]) => {
+      const { line } = evidence[stage] ?? {};
+      const lookup = evidence.consulta?.[stage];
+      return {
+        asks,
+        record,
+        answer: line?.EstadoRegistro ?? "none",
+        ...(line?.CodigoErrorRegistro === undefined
+          ? {}
+          : { code: line.CodigoErrorRegistro, says: line.DescripcionErrorRegistro }),
+        clear: line !== undefined && lookup?.matchesExpectation === true,
+      };
+    });
 }
 
 function submitStagedProbe(probe, client, cabecera, options, hooks) {
@@ -2426,7 +2449,6 @@ function submitStagedProbe(probe, client, cabecera, options, hooks) {
       build: (...args) => buildStagedRecords(probe, ...args),
       expected: (stage) => stagedExpected(probe, stage),
       stopCaseOnMismatch: probe.stopCaseOnMismatch,
-      carriesOn: probe.carriesOn,
     },
     hooks,
   );
@@ -2671,97 +2693,110 @@ const REOPEN_SPLITS = {
 
 const BILL_AT_TEN = [["10.00", "23.59", "2.36"]];
 
-function refusedCorrection(letter, { original, type, newType, restated, change, later }) {
-  const [first, refused] = [`case${letter}${original.stage}`, `case${letter}Refused`];
-  const [, base, vat] = restated.line;
+const REFUSED_PAPERS = {
+  receipt: {
+    original: "receipt of 25.95, 23.59 + 2.36 at 10%, dated today (F2)",
+    originalType: "F2",
+    tenBack: "R5",
+    allBack: "R5",
+    changeAlone: "R5",
+  },
+  "full invoice": {
+    original: "full invoice to customer A of 25.95, 23.59 + 2.36 at 10%, dated today (F1)",
+    originalType: "F1",
+    tenBack: "R1",
+    allBack: "R4",
+    changeAlone: "R4",
+  },
+};
+const FIFTEEN_LEFT = { lines: [["10.00", "14.50", "1.45"]], rectified: ["23.59", "2.36"] };
+const BILL_BACK = { lines: negated(BILL_AT_TEN) };
+const NOTHING_REPLACED = ["0.00", "0.00"];
+
+// The change alone naming the refused correction, or that correction repeated in full, naming the
+// refused one or the original.
+const CORRECTION_FORMS = {
+  A: { says: "the change alone, naming the refused correction", names: "Refused" },
+  B: { says: "the refused correction repeated, naming it", names: "Refused" },
+  C: { says: "the refused correction repeated, naming the original", names: "Original" },
+};
+
+// A `state` of null: whether AEAT takes a form is the question, so either answer is a finding.
+function refusedCorrectionCase(letter, form, paper, change) {
+  const kind = REFUSED_PAPERS[paper];
+  const { says, names } = CORRECTION_FORMS[form];
+  const [original, refused, replacement, later] = ["Original", "Refused", "New", "Later"].map(
+    (stage) => `case${letter}${stage}`,
+  );
+  const ten = change === "ten back";
+  const type = ten ? kind.tenBack : kind.allBack;
+  const repeated = ten ? FIFTEEN_LEFT : BILL_BACK;
+  const how = ten ? "to 15.95, rectified 23.59 + 2.36 (S)" : "of -25.95 by differences (I)";
+  const answers = `form ${form}, ${paper}, ${change}`;
   return {
-    [first]: {
-      record: original.record,
-      end: original.end,
-      type: original.type,
+    [original]: {
+      record: kind.original,
+      end: `${letter}O`,
+      type: kind.originalType,
       lines: BILL_AT_TEN,
     },
     [refused]: {
-      record: `restatement to ${restated.total} dated tomorrow, FechaOperacion today, naming the original, rectified 23.59 + 2.36 (${type} S)`,
+      record: `${type} ${how} dated tomorrow, naming the original`,
       end: `${letter}X`,
       type,
-      names: first,
+      names: original,
       day: 1,
-      operation: true,
-      lines: [restated.line],
-      rectified: ["23.59", "2.36"],
+      operation: ten,
+      ...repeated,
       state: "Incorrecto",
       code: 1112,
     },
-    [`case${letter}Replacement`]: {
-      record: `new correction of ${change.total} dated today, naming the refused ${type}, rectified 0.00 + 0.00 (${newType} S)`,
+    [replacement]: {
+      record:
+        form === "A"
+          ? `${kind.changeAlone} of ${ten ? "-10.00" : "-25.95"}, rectified 0.00 + 0.00 (S): ${says}`
+          : `${type} ${how}: ${says}`,
       end: `${letter}N`,
-      type: newType,
-      names: refused,
-      lines: [change.line],
-      rectified: ["0.00", "0.00"],
+      names: `case${letter}${names}`,
+      ...(form === "A"
+        ? {
+            type: kind.changeAlone,
+            lines: ten ? [["10.00", "-9.09", "-0.91"]] : negated(BILL_AT_TEN),
+            rectified: NOTHING_REPLACED,
+          }
+        : { type, ...repeated }),
+      state: null,
+      asks: `${answers}: the new correction`,
     },
-    [`case${letter}Later`]: {
-      record: `later correction to ${later.total} dated today, naming the refused ${type}, rectified ${base} + ${vat} (${type} S)`,
-      end: `${letter}L`,
-      type,
-      names: refused,
-      lines: [later.line],
-      rectified: [base, vat],
-    },
+    ...(ten && {
+      [later]: {
+        record: `${type} to 13.95, rectified 14.50 + 1.45 (S), naming the ${form === "A" ? "refused" : "new"} correction`,
+        end: `${letter}L`,
+        type,
+        names: form === "A" ? refused : replacement,
+        lines: [["10.00", "12.68", "1.27"]],
+        rectified: ["14.50", "1.45"],
+        state: null,
+        asks: `${answers}: a later correction on top`,
+      },
+    }),
   };
 }
 
-const billInvoice = (letter) => ({
-  stage: "Invoice",
-  end: `${letter}F`,
-  type: "F1",
-  record: "full invoice to customer A of 25.95, 23.59 + 2.36 at 10%, dated today (F1)",
-});
-const TEN_BACK = {
-  restated: { total: "15.95", line: ["10.00", "14.50", "1.45"] },
-  change: { total: "-10.00", line: ["10.00", "-9.09", "-0.91"] },
-  later: { total: "13.95", line: ["10.00", "12.68", "1.27"] },
-};
+const REFUSED_CORRECTION_CASES = ["ten back", "all back"]
+  .flatMap((change) =>
+    Object.keys(CORRECTION_FORMS).flatMap((form) =>
+      Object.keys(REFUSED_PAPERS).map((paper) => [form, paper, change]),
+    ),
+  )
+  .map((options, index) => refusedCorrectionCase(String.fromCharCode(65 + index), ...options));
 
 const REFUSED_CORRECTION_REPLACEMENT = {
-  stages: {
-    ...refusedCorrection("A", {
-      original: billInvoice("A"),
-      type: "R1",
-      newType: "R4",
-      ...TEN_BACK,
-    }),
-    ...refusedCorrection("B", {
-      original: billInvoice("B"),
-      type: "R4",
-      newType: "R4",
-      restated: { total: "22.45", line: ["10.00", "20.41", "2.04"] },
-      change: { total: "-3.50", line: ["10.00", "-3.18", "-0.32"] },
-      later: { total: "21.00", line: ["10.00", "19.09", "1.91"] },
-    }),
-    ...refusedCorrection("C", {
-      original: {
-        stage: "Receipt",
-        end: "CR",
-        type: "F2",
-        record: "receipt of 25.95, 23.59 + 2.36 at 10%, dated today (F2)",
-      },
-      type: "R5",
-      newType: "R5",
-      ...TEN_BACK,
-    }),
-  },
-  cases: [
-    [["caseAInvoice"], ["caseARefused"], ["caseAReplacement"], ["caseALater"]],
-    [["caseBInvoice"], ["caseBRefused"], ["caseBReplacement"], ["caseBLater"]],
-    [["caseCReceipt"], ["caseCRefused"], ["caseCReplacement"], ["caseCLater"]],
-  ],
+  stages: Object.assign({}, ...REFUSED_CORRECTION_CASES),
+  cases: REFUSED_CORRECTION_CASES.map((stages) => Object.keys(stages).map((stage) => [stage])),
   tag: "CI-RCN",
   title: "Refused correction replacement probe",
   stopCaseOnMismatch: true,
-  // The later correction names the refused one, so its answer is worth having either way.
-  carriesOn: (stage) => stage.endsWith("Replacement"),
 };
 
 function creditToZero(type, names) {
@@ -6236,6 +6271,7 @@ async function main() {
       reportConsulta: (stage, entry) => print(`${stage} consulta`, entry),
     });
     print("complete", evidence);
+    for (const finding of stagedFindings(probe, evidence)) print("finding", finding);
     if (!stagedPassed(probe, evidence)) process.exitCode = 1;
   };
 
@@ -6273,7 +6309,7 @@ async function main() {
 
   if (mode === "refused-correction-replacement") {
     process.stdout.write(
-      'AEAT refused-correction-replacement expectation: in each case the correction dated tomorrow Incorrecto with 1112 and every other record Correcto. Each case is its own installation and chain, one record per request, all figures at 10%. (a) is a full invoice (F1) of 25.95 to customer A dated today, then an R1 "S" naming it and restating it to 15.95, dated tomorrow with FechaOperacion today; then, dated today and both naming the refused R1, an R4 "S" of -10.00 rectified 0.00 + 0.00, and a later R1 "S" restating to 13.95, rectified 14.50 + 1.45. (b) is the same full invoice, then an R4 "S" restating it to 22.45, dated tomorrow with FechaOperacion today; then, both naming the refused R4, an R4 "S" of -3.50 rectified 0.00 + 0.00, and a later R4 "S" restating to 21.00, rectified 20.41 + 2.04. (c) is a receipt (F2) of 25.95 dated today, then an R5 "S" restating it to 15.95, dated tomorrow with FechaOperacion today; then, both naming the refused R5, an R5 "S" of -10.00 rectified 0.00 + 0.00, and a later R5 "S" restating to 13.95, rectified 14.50 + 1.45. If a case\'s original or its correction dated tomorrow is answered otherwise, the rest of that case is not sent, its result lines say "not sent", and the next case begins; if its new correction is answered otherwise, the later one is still sent. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is answered as expected, each accepted one is found exactly once by its lookup with the hash sent, and no refused one is found\n',
+      'AEAT refused-correction-replacement expectation: AEAT refused a correction dated in the future (1112) and holds nothing of it; which new correction dated today does it accept? Three forms are asked about: (A) the change alone, an "S" of the negative amount rectified 0.00 + 0.00, naming the refused correction; (B) the refused correction repeated with its own figures, naming the refused correction; (C) the same, naming the original. Twelve cases, each its own installation and chain, one record per request, all at 10%, every bill 25.95 dated today. Cases (a) to (f) give ten back: forms A, B and C, each for a receipt (F2, corrected by R5) and then a full invoice to customer A (F1, corrected by R1, form A\'s new one an R4). Each sends the original, a correction "S" to 15.95 dated tomorrow with FechaOperacion today, the form\'s new correction, then a later correction to 13.95 rectified 14.50 + 1.45, naming the refused correction in form A and the new one in forms B and C. Cases (g) to (l) give everything back, in the same order: the original, a correction "I" of -25.95 dated tomorrow (R5, or R4 for the full invoice), then the form\'s new correction. Set-up records: every original must be Correcto and every correction dated tomorrow Incorrecto with 1112; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The new and later corrections are the question: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure. A later correction is sent even when the new one is refused; in forms B and C it then names a refused one. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(REFUSED_CORRECTION_REPLACEMENT);
     return;
