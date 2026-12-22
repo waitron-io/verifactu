@@ -49,6 +49,7 @@ on:
           - credit-then-full-invoice
           - refused-credit-replacement
           - refused-reissue-repair
+          - refused-correction-replacement
         default: consult
         required: true
       cases:

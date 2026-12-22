@@ -2362,18 +2362,20 @@ function buildStagedRecords({ stages: specs, tag, title }, options, stages, now,
     const spec = specs[stage];
     const letter = stage[4];
     assertChainDay(built, now, 0, letter);
+    const named = namedRecord(built, stage, spec.names, serialOf);
     built.push(
       chainedProbeRecord(base, {
         serial: serialOf(stage),
-        issueDate: madridDayFrom(now, 0),
+        issueDate: madridDayFrom(now, spec.day ?? 0),
         reference: `${tag}-${options.runId}-${spec.end}`,
         type: spec.type,
-        named: namedRecord(built, stage, spec.names, serialOf),
+        named,
         rectified: spec.rectified,
+        operationDate: spec.operation ? named.IDFactura.FechaExpedicionFactura : undefined,
         description: `${title}: case ${letter} ${stage.slice(5)}`,
         lines: spec.lines,
         previous: built.at(-1),
-        generatedAt: now,
+        generatedAt: spec.day === 1 ? sameMadridTimeTomorrow(now) : now,
         installation: `${tag}-${options.runId}-${letter}`,
         recipient:
           spec.customer === "B"
@@ -2387,15 +2389,16 @@ function buildStagedRecords({ stages: specs, tag, title }, options, stages, now,
 
 // A `state` of null is reported without a verdict.
 function stagedExpected({ stages: specs }, stage) {
-  const { state = "Correcto" } = specs[stage];
-  return state === null ? undefined : { state };
+  const { state = "Correcto", code } = specs[stage];
+  if (state === null) return undefined;
+  return { state, code, text: code === undefined ? state : `${state} ${code}` };
 }
 
 function stagedSummary(probe, stage, entry) {
   return {
     case: stage[4],
     record: probe.stages[stage].record,
-    expected: stagedExpected(probe, stage)?.state ?? "reported only",
+    expected: stagedExpected(probe, stage)?.text ?? "reported only",
     ...answerSummary(entry),
   };
 }
@@ -2423,6 +2426,7 @@ function submitStagedProbe(probe, client, cabecera, options, hooks) {
       build: (...args) => buildStagedRecords(probe, ...args),
       expected: (stage) => stagedExpected(probe, stage),
       stopCaseOnMismatch: probe.stopCaseOnMismatch,
+      carriesOn: probe.carriesOn,
     },
     hooks,
   );
@@ -2663,6 +2667,101 @@ const REOPEN_SPLITS = {
   tag: "CI-RSP",
   title: "Reopen splits probe",
   stopCaseOnMismatch: true,
+};
+
+const BILL_AT_TEN = [["10.00", "23.59", "2.36"]];
+
+function refusedCorrection(letter, { original, type, newType, restated, change, later }) {
+  const [first, refused] = [`case${letter}${original.stage}`, `case${letter}Refused`];
+  const [, base, vat] = restated.line;
+  return {
+    [first]: {
+      record: original.record,
+      end: original.end,
+      type: original.type,
+      lines: BILL_AT_TEN,
+    },
+    [refused]: {
+      record: `restatement to ${restated.total} dated tomorrow, FechaOperacion today, naming the original, rectified 23.59 + 2.36 (${type} S)`,
+      end: `${letter}X`,
+      type,
+      names: first,
+      day: 1,
+      operation: true,
+      lines: [restated.line],
+      rectified: ["23.59", "2.36"],
+      state: "Incorrecto",
+      code: 1112,
+    },
+    [`case${letter}Replacement`]: {
+      record: `new correction of ${change.total} dated today, naming the refused ${type}, rectified 0.00 + 0.00 (${newType} S)`,
+      end: `${letter}N`,
+      type: newType,
+      names: refused,
+      lines: [change.line],
+      rectified: ["0.00", "0.00"],
+    },
+    [`case${letter}Later`]: {
+      record: `later correction to ${later.total} dated today, naming the refused ${type}, rectified ${base} + ${vat} (${type} S)`,
+      end: `${letter}L`,
+      type,
+      names: refused,
+      lines: [later.line],
+      rectified: [base, vat],
+    },
+  };
+}
+
+const billInvoice = (letter) => ({
+  stage: "Invoice",
+  end: `${letter}F`,
+  type: "F1",
+  record: "full invoice to customer A of 25.95, 23.59 + 2.36 at 10%, dated today (F1)",
+});
+const TEN_BACK = {
+  restated: { total: "15.95", line: ["10.00", "14.50", "1.45"] },
+  change: { total: "-10.00", line: ["10.00", "-9.09", "-0.91"] },
+  later: { total: "13.95", line: ["10.00", "12.68", "1.27"] },
+};
+
+const REFUSED_CORRECTION_REPLACEMENT = {
+  stages: {
+    ...refusedCorrection("A", {
+      original: billInvoice("A"),
+      type: "R1",
+      newType: "R4",
+      ...TEN_BACK,
+    }),
+    ...refusedCorrection("B", {
+      original: billInvoice("B"),
+      type: "R4",
+      newType: "R4",
+      restated: { total: "22.45", line: ["10.00", "20.41", "2.04"] },
+      change: { total: "-3.50", line: ["10.00", "-3.18", "-0.32"] },
+      later: { total: "21.00", line: ["10.00", "19.09", "1.91"] },
+    }),
+    ...refusedCorrection("C", {
+      original: {
+        stage: "Receipt",
+        end: "CR",
+        type: "F2",
+        record: "receipt of 25.95, 23.59 + 2.36 at 10%, dated today (F2)",
+      },
+      type: "R5",
+      newType: "R5",
+      ...TEN_BACK,
+    }),
+  },
+  cases: [
+    [["caseAInvoice"], ["caseARefused"], ["caseAReplacement"], ["caseALater"]],
+    [["caseBInvoice"], ["caseBRefused"], ["caseBReplacement"], ["caseBLater"]],
+    [["caseCReceipt"], ["caseCRefused"], ["caseCReplacement"], ["caseCLater"]],
+  ],
+  tag: "CI-RCN",
+  title: "Refused correction replacement probe",
+  stopCaseOnMismatch: true,
+  // The later correction names the refused one, so its answer is worth having either way.
+  carriesOn: (stage) => stage.endsWith("Replacement"),
 };
 
 function creditToZero(type, names) {
@@ -5682,6 +5781,7 @@ async function main() {
       "credit-then-full-invoice",
       "refused-credit-replacement",
       "refused-reissue-repair",
+      "refused-correction-replacement",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -6168,6 +6268,14 @@ async function main() {
       'AEAT reopen-splits expectation: cases (a), (b), (l), (n) and (o) every record Correcto; case (m) reported only, though Correcto is expected. Each case is its own installation and chain, one record per request, every record dated today. (a) is a full invoice (F1) of 34.10, 22.00 at 10% and 12.10 at 21%, to customer A\'s tax number under its registered name, then an R4 "S" naming it and restating it one dish lower, to 23.10 (11.00 at 10% and 12.10 at 21%), rectified 30.00 + 4.10, to the same customer: a split alone on a reopened full invoice. (b) is the same full invoice, then an R4 "S" naming it and restating it to the 21% dish alone, 12.10, after two dishes moved off: the 10% rate is left out of Desglose and counted in the rectified 30.00 + 4.10, to the same customer. (l) is a receipt (F2) of 14.00, 12.73 + 1.27 at 10%, then an R5 "S" naming it with the receipt\'s own figures, rectified 12.73 + 1.27: a set-menu dish leaving a reopened bill at an unchanged price. (m) is the same receipt, an R5 "I" of -3.00 by differences (-2.73 + -0.27 at 10%) naming it, then an R5 "I" by differences naming the receipt whose only group is 0.00 + 0.00 at 10%: it shows whether AEAT accepts a correction of nothing. (n) is the same full invoice as (a), then an R1 "S" naming it and restating it lower with an amount changed, one 11.00 dish\'s price lowered to 5.50, to 28.60 (16.50 at 10% and 12.10 at 21%), rectified 30.00 + 4.10, to the same customer: a split with an amount changed. (o) is the same full invoice, then an R4 "I" by differences naming it and taking it to zero, every group negated (-20.00 + -2.00 at 10% and -10.00 + -2.10 at 21%), then two new full invoices (F1) to the same customer whose totals add up to the original: 23.10 (11.00 at 10% and 12.10 at 21%) and 11.00 (10.00 + 1.00 at 10%). If an (a), (b), (l), (n) or (o) record is answered anything but Correcto, its case sends nothing more, its result line says "not sent", and the next case begins; if the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record of (a), (b), (l), (n) and (o) is Correcto and its lookup finds it once, Correcto, with the hash sent, and every request and lookup, (m)\'s included, gets a readable answer; any other result exits 1 for the owner to read: for each record read its EstadoRegistro, CodigoErrorRegistro and DescripcionErrorRegistro. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(REOPEN_SPLITS);
+    return;
+  }
+
+  if (mode === "refused-correction-replacement") {
+    process.stdout.write(
+      'AEAT refused-correction-replacement expectation: in each case the correction dated tomorrow Incorrecto with 1112 and every other record Correcto. Each case is its own installation and chain, one record per request, all figures at 10%. (a) is a full invoice (F1) of 25.95 to customer A dated today, then an R1 "S" naming it and restating it to 15.95, dated tomorrow with FechaOperacion today; then, dated today and both naming the refused R1, an R4 "S" of -10.00 rectified 0.00 + 0.00, and a later R1 "S" restating to 13.95, rectified 14.50 + 1.45. (b) is the same full invoice, then an R4 "S" restating it to 22.45, dated tomorrow with FechaOperacion today; then, both naming the refused R4, an R4 "S" of -3.50 rectified 0.00 + 0.00, and a later R4 "S" restating to 21.00, rectified 20.41 + 2.04. (c) is a receipt (F2) of 25.95 dated today, then an R5 "S" restating it to 15.95, dated tomorrow with FechaOperacion today; then, both naming the refused R5, an R5 "S" of -10.00 rectified 0.00 + 0.00, and a later R5 "S" restating to 13.95, rectified 14.50 + 1.45. If a case\'s original or its correction dated tomorrow is answered otherwise, the rest of that case is not sent, its result lines say "not sent", and the next case begins; if its new correction is answered otherwise, the later one is still sent. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is answered as expected, each accepted one is found exactly once by its lookup with the hash sent, and no refused one is found\n',
+    );
+    await runStagedProbe(REFUSED_CORRECTION_REPLACEMENT);
     return;
   }
 
