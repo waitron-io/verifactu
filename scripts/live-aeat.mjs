@@ -2826,7 +2826,48 @@ const PAID_IN_ADVANCE_CASE = {
   },
 };
 
-const REFUSED_CORRECTION_REPLACEMENT_CASES = [...REFUSED_CORRECTION_CASES, PAID_IN_ADVANCE_CASE];
+// A second correction, filed before the fix, takes 5.00 more off: 14.50 + 1.45 less 4.55 + 0.45.
+// The repeat states the bill as it then stands, and as replaced the same bill without the refused
+// -9.09 - 0.91, a figure no document stated.
+function refusedThenCorrectedCase(letter, paper) {
+  const { tenBack } = REFUSED_PAPERS[paper];
+  const [original, refused, second, repeat] = ["Original", "Refused", "Second", "Repeat"].map(
+    (stage) => `case${letter}${stage}`,
+  );
+  const setUp = refusedCorrectionCase(letter, "B", paper, "ten back");
+  const question = {
+    type: tenBack,
+    names: refused,
+    lines: [["10.00", "9.95", "1.00"]],
+    state: null,
+  };
+  const answers = `form B after a second correction, ${paper}`;
+  return {
+    [original]: setUp[original],
+    [refused]: setUp[refused],
+    [second]: {
+      ...question,
+      record: `${tenBack} to 10.95, 5.00 more off, rectified 14.50 + 1.45 (S), naming the refused correction`,
+      end: `${letter}S`,
+      rectified: ["14.50", "1.45"],
+      asks: `${answers}: the second correction`,
+    },
+    [repeat]: {
+      ...question,
+      record: `${tenBack} to 10.95, rectified 19.04 + 1.91 (S): the refused correction said again with the bill's standing figures, naming it`,
+      end: `${letter}N`,
+      rectified: ["19.04", "1.91"],
+      asks: `${answers}: the refused correction said again`,
+    },
+  };
+}
+
+const REFUSED_CORRECTION_REPLACEMENT_CASES = [
+  ...REFUSED_CORRECTION_CASES,
+  PAID_IN_ADVANCE_CASE,
+  refusedThenCorrectedCase("N", "receipt"),
+  refusedThenCorrectedCase("O", "full invoice"),
+];
 
 const REFUSED_CORRECTION_REPLACEMENT = {
   stages: Object.assign({}, ...REFUSED_CORRECTION_REPLACEMENT_CASES),
@@ -6348,7 +6389,7 @@ async function main() {
 
   if (mode === "refused-correction-replacement") {
     process.stdout.write(
-      'AEAT refused-correction-replacement expectation: AEAT refused a correction dated in the future (1112) and holds nothing of it; which new correction dated today does it accept? Cases (a) to (l) ask about three forms: (A) the change alone, an "S" of the negative amount rectified 0.00 + 0.00, naming the refused correction; (B) the refused correction repeated with its own figures, naming the refused correction; (C) the same, naming the original. Case (m) asks a separate question: does it accept a correction "I" of 0.00 whose base is +0.01 and whose VAT is -0.01? Thirteen cases, each its own installation and chain, one record per request, all at 10%; in (a) to (l) every bill is 25.95 dated today. Cases (a) to (f) give ten back: forms A, B and C, each for a receipt (F2, corrected by R5) and then a full invoice to customer A (F1, corrected by R1, form A\'s new one an R4). Each sends the original, a correction "S" to 15.95 dated tomorrow with FechaOperacion today, the form\'s new correction, then a later correction to 13.95 rectified 14.50 + 1.45, naming the refused correction in form A and the new one in forms B and C. Cases (g) to (l) give everything back, in the same order: the original, a correction "I" of -25.95 dated tomorrow (R5, or R4 for the full invoice), then the form\'s new correction. Case (m) is a 20.00 bill paid entirely in advance, with 4.00 of food then cancelled, every record dated today: the advance receipt (F2) of 20.00, 18.18 + 1.82; the final receipt (F2) of 0.00; the advance\'s correction (R5 "I") of -4.00, -3.64 - 0.36; then the final receipt\'s correction (R5 "I") of 0.00, +0.01 - 0.01. Set-up records: every original must be Correcto, every correction dated tomorrow Incorrecto with 1112, and the first three records of (m) Correcto; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The new and later corrections of (a) to (l) and the last record of (m) are the questions: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure. A later correction is sent even when the new one is refused; in forms B and C it then names a refused one. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
+      'AEAT refused-correction-replacement expectation: AEAT refused a correction dated in the future (1112) and holds nothing of it; which new correction dated today does it accept? Cases (a) to (l) ask about three forms: (A) the change alone, an "S" of the negative amount rectified 0.00 + 0.00, naming the refused correction; (B) the refused correction repeated with its own figures, naming the refused correction; (C) the same, naming the original. Case (m) asks a separate question: does it accept a correction "I" of 0.00 whose base is +0.01 and whose VAT is -0.01? Cases (n) and (o) ask whether form B is still accepted once a second correction of the same bill has been filed. Fifteen cases, each its own installation and chain, one record per request, all at 10%; in (a) to (l), (n) and (o) every bill is 25.95 dated today. Cases (a) to (f) give ten back: forms A, B and C, each for a receipt (F2, corrected by R5) and then a full invoice to customer A (F1, corrected by R1, form A\'s new one an R4). Each sends the original, a correction "S" to 15.95 dated tomorrow with FechaOperacion today, the form\'s new correction, then a later correction to 13.95 rectified 14.50 + 1.45, naming the refused correction in form A and the new one in forms B and C. Cases (g) to (l) give everything back, in the same order: the original, a correction "I" of -25.95 dated tomorrow (R5, or R4 for the full invoice), then the form\'s new correction. Case (m) is a 20.00 bill paid entirely in advance, with 4.00 of food then cancelled, every record dated today: the advance receipt (F2) of 20.00, 18.18 + 1.82; the final receipt (F2) of 0.00; the advance\'s correction (R5 "I") of -4.00, -3.64 - 0.36; then the final receipt\'s correction (R5 "I") of 0.00, +0.01 - 0.01. Cases (n), a receipt (R5), and (o), a full invoice to customer A (R1), begin like (a) and (b): the original, then the correction "S" to 15.95 dated tomorrow. Then come two corrections "S" dated today, both to 10.95 (9.95 + 1.00) and both naming the refused one: a second correction taking 5.00 more off, rectified 14.50 + 1.45; then the refused one said again (form B) with the bill\'s standing figures, rectified 19.04 + 1.91, which is those figures without its own 10.00 off. Set-up records: every original must be Correcto, every correction dated tomorrow Incorrecto with 1112, and the first three records of (m) Correcto; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The new and later corrections of (a) to (l), the last record of (m) and the last two of (n) and (o) are the questions: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure. A later correction is sent even when the new one is refused; in forms B and C it then names a refused one. The last record of (n) and (o) is sent even when the second correction is refused. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(REFUSED_CORRECTION_REPLACEMENT);
     return;
