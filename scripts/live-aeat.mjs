@@ -2791,9 +2791,48 @@ const REFUSED_CORRECTION_CASES = ["ten back", "all back"]
   )
   .map((options, index) => refusedCorrectionCase(String.fromCharCode(65 + index), ...options));
 
+// A 20.00 bill at 10%, all paid in advance, loses 4.00 of food. The advance taken off goes from
+// -18.18 - 1.82 to -14.54 - 1.46 and the food by -3.63 - 0.37, which leaves +0.01 - 0.01.
+const PAID_IN_ADVANCE_CASE = {
+  caseMAdvance: {
+    record: "advance receipt of 20.00, 18.18 + 1.82 at 10% (F2)",
+    end: "MA",
+    type: "F2",
+    lines: [["10.00", "18.18", "1.82"]],
+  },
+  caseMReceipt: {
+    record: "final receipt of the 20.00 meal less the 20.00 advance, 0.00, 0.00 + 0.00 at 10% (F2)",
+    end: "MR",
+    type: "F2",
+    lines: [["10.00", "0.00", "0.00"]],
+  },
+  caseMAdvanceCorrection: {
+    record:
+      "correction of -4.00 by differences, -3.64 - 0.36 at 10%, naming the advance receipt (R5 I)",
+    end: "MAC",
+    type: "R5",
+    names: "caseMAdvance",
+    lines: [["10.00", "-3.64", "-0.36"]],
+  },
+  caseMReceiptCorrection: {
+    record:
+      "correction of 0.00 by differences, +0.01 - 0.01 at 10%, naming the final receipt (R5 I)",
+    end: "MRC",
+    type: "R5",
+    names: "caseMReceipt",
+    lines: [["10.00", "0.01", "-0.01"]],
+    state: null,
+    asks: "bill paid in advance, 4.00 of food cancelled: a correction of +0.01 base and -0.01 VAT",
+  },
+};
+
+const REFUSED_CORRECTION_REPLACEMENT_CASES = [...REFUSED_CORRECTION_CASES, PAID_IN_ADVANCE_CASE];
+
 const REFUSED_CORRECTION_REPLACEMENT = {
-  stages: Object.assign({}, ...REFUSED_CORRECTION_CASES),
-  cases: REFUSED_CORRECTION_CASES.map((stages) => Object.keys(stages).map((stage) => [stage])),
+  stages: Object.assign({}, ...REFUSED_CORRECTION_REPLACEMENT_CASES),
+  cases: REFUSED_CORRECTION_REPLACEMENT_CASES.map((stages) =>
+    Object.keys(stages).map((stage) => [stage]),
+  ),
   tag: "CI-RCN",
   title: "Refused correction replacement probe",
   stopCaseOnMismatch: true,
@@ -6309,7 +6348,7 @@ async function main() {
 
   if (mode === "refused-correction-replacement") {
     process.stdout.write(
-      'AEAT refused-correction-replacement expectation: AEAT refused a correction dated in the future (1112) and holds nothing of it; which new correction dated today does it accept? Three forms are asked about: (A) the change alone, an "S" of the negative amount rectified 0.00 + 0.00, naming the refused correction; (B) the refused correction repeated with its own figures, naming the refused correction; (C) the same, naming the original. Twelve cases, each its own installation and chain, one record per request, all at 10%, every bill 25.95 dated today. Cases (a) to (f) give ten back: forms A, B and C, each for a receipt (F2, corrected by R5) and then a full invoice to customer A (F1, corrected by R1, form A\'s new one an R4). Each sends the original, a correction "S" to 15.95 dated tomorrow with FechaOperacion today, the form\'s new correction, then a later correction to 13.95 rectified 14.50 + 1.45, naming the refused correction in form A and the new one in forms B and C. Cases (g) to (l) give everything back, in the same order: the original, a correction "I" of -25.95 dated tomorrow (R5, or R4 for the full invoice), then the form\'s new correction. Set-up records: every original must be Correcto and every correction dated tomorrow Incorrecto with 1112; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The new and later corrections are the question: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure. A later correction is sent even when the new one is refused; in forms B and C it then names a refused one. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
+      'AEAT refused-correction-replacement expectation: AEAT refused a correction dated in the future (1112) and holds nothing of it; which new correction dated today does it accept? Cases (a) to (l) ask about three forms: (A) the change alone, an "S" of the negative amount rectified 0.00 + 0.00, naming the refused correction; (B) the refused correction repeated with its own figures, naming the refused correction; (C) the same, naming the original. Case (m) asks a separate question: does it accept a correction "I" of 0.00 whose base is +0.01 and whose VAT is -0.01? Thirteen cases, each its own installation and chain, one record per request, all at 10%; in (a) to (l) every bill is 25.95 dated today. Cases (a) to (f) give ten back: forms A, B and C, each for a receipt (F2, corrected by R5) and then a full invoice to customer A (F1, corrected by R1, form A\'s new one an R4). Each sends the original, a correction "S" to 15.95 dated tomorrow with FechaOperacion today, the form\'s new correction, then a later correction to 13.95 rectified 14.50 + 1.45, naming the refused correction in form A and the new one in forms B and C. Cases (g) to (l) give everything back, in the same order: the original, a correction "I" of -25.95 dated tomorrow (R5, or R4 for the full invoice), then the form\'s new correction. Case (m) is a 20.00 bill paid entirely in advance, with 4.00 of food then cancelled, every record dated today: the advance receipt (F2) of 20.00, 18.18 + 1.82; the final receipt (F2) of 0.00; the advance\'s correction (R5 "I") of -4.00, -3.64 - 0.36; then the final receipt\'s correction (R5 "I") of 0.00, +0.01 - 0.01. Set-up records: every original must be Correcto, every correction dated tomorrow Incorrecto with 1112, and the first three records of (m) Correcto; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The new and later corrections of (a) to (l) and the last record of (m) are the questions: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure. A later correction is sent even when the new one is refused; in forms B and C it then names a refused one. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(REFUSED_CORRECTION_REPLACEMENT);
     return;
