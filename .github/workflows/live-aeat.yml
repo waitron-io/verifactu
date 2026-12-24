@@ -50,6 +50,7 @@ on:
           - refused-credit-replacement
           - refused-reissue-repair
           - refused-correction-replacement
+          - refused-correction-bare-change
         default: consult
         required: true
       cases:

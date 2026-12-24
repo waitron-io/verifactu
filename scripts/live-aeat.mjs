@@ -2361,7 +2361,8 @@ function buildStagedRecords({ stages: specs, tag, title }, options, stages, now,
   for (const stage of stages) {
     const spec = specs[stage];
     const letter = stage[4];
-    assertChainDay(built, now, 0, letter);
+    const first = Object.keys(specs).find((each) => each[4] === letter);
+    assertChainDay(built, now, specs[first].day ?? 0, letter);
     const named = namedRecord(built, stage, spec.names, serialOf);
     built.push(
       chainedProbeRecord(base, {
@@ -2876,6 +2877,182 @@ const REFUSED_CORRECTION_REPLACEMENT = {
   ),
   tag: "CI-RCN",
   title: "Refused correction replacement probe",
+  stopCaseOnMismatch: true,
+};
+
+const REFUSED_FOR_ITS_DATE = { day: 1, state: "Incorrecto", code: 1112 };
+
+// These cases copy the records Waitron filed when it was run through the same situations.
+function bareChange(type, names, lines) {
+  return { type, names, lines, state: null };
+}
+
+function billRefusedTooCase(letter, paper) {
+  const { originalType, tenBack, changeAlone } = REFUSED_PAPERS[paper];
+  const [original, refused, billAgain, again, later] = [
+    "Original",
+    "Refused",
+    "BillAgain",
+    "New",
+    "Later",
+  ].map((stage) => `case${letter}${stage}`);
+  const setUp = refusedCorrectionCase(letter, "B", paper, "ten back");
+  const asks = `the bill was refused too and put right first, ${paper}`;
+  return {
+    requests: [[original, refused], [billAgain], [again], [later]],
+    stages: {
+      [original]: {
+        ...setUp[original],
+        record: `${paper} of 25.95, 23.59 + 2.36 at 10%, dated tomorrow (${originalType})`,
+        ...REFUSED_FOR_ITS_DATE,
+      },
+      [refused]: { ...setUp[refused], operation: false },
+      [billAgain]: {
+        record: `the bill issued again: ${changeAlone} to 25.95, rectified 0.00 + 0.00 (S), naming the refused bill`,
+        end: `${letter}B`,
+        type: changeAlone,
+        names: original,
+        lines: BILL_AT_TEN,
+        rectified: NOTHING_REPLACED,
+      },
+      [again]: {
+        ...bareChange(tenBack, refused, [["10.00", "-9.09", "-0.91"]]),
+        record: `${tenBack} of -10.00 by differences (I): the change alone, naming the refused correction`,
+        end: `${letter}N`,
+        asks: `${asks}: the new correction`,
+      },
+      [later]: {
+        ...bareChange(tenBack, billAgain, [["10.00", "-1.82", "-0.18"]]),
+        record: `${tenBack} of -2.00 by differences (I), naming the bill issued again`,
+        end: `${letter}L`,
+        asks: `${asks}: a later correction on top`,
+      },
+    },
+  };
+}
+
+function madeFullInvoiceCase(letter) {
+  const [original, refused, credit, full, again, later] = [
+    "Original",
+    "Refused",
+    "Credit",
+    "Full",
+    "New",
+    "Later",
+  ].map((stage) => `case${letter}${stage}`);
+  const setUp = refusedCorrectionCase(letter, "B", "receipt", "ten back");
+  const asks = "the receipt was made a full invoice in between";
+  return {
+    requests: [[original], [refused], [credit, full], [again], [later]],
+    stages: {
+      [original]: setUp[original],
+      [refused]: setUp[refused],
+      [credit]: {
+        record: "credit of the receipt as it stands, -15.95, naming nothing (F2)",
+        end: `${letter}C`,
+        type: "F2",
+        lines: negated(FIFTEEN_LEFT.lines),
+      },
+      [full]: {
+        record: "full invoice to customer A of 15.95, 14.50 + 1.45 at 10% (F1)",
+        end: `${letter}F`,
+        type: "F1",
+        lines: FIFTEEN_LEFT.lines,
+      },
+      [again]: {
+        ...bareChange("R5", refused, [["10.00", "-9.09", "-0.91"]]),
+        record: "R5 of -10.00 by differences (I): the change alone, naming the refused correction",
+        end: `${letter}N`,
+        asks: `${asks}: the new correction`,
+      },
+      [later]: {
+        record: "R1 to 13.95, rectified 14.50 + 1.45 (S), naming the full invoice",
+        end: `${letter}L`,
+        type: "R1",
+        names: full,
+        lines: [["10.00", "12.68", "1.27"]],
+        rectified: ["14.50", "1.45"],
+        state: null,
+        asks: `${asks}: a later correction of the full invoice`,
+      },
+    },
+  };
+}
+
+// Restating the bill without the refused 11.00 would replace -7.05. Once that change is filed alone,
+// every later correction of the bill is filed alone too, so the second question needs no new bill.
+function belowZeroThenAloneCase(letter, paper) {
+  const { tenBack: type } = REFUSED_PAPERS[paper];
+  const [original, refused, off, again, secondRefused, secondAgain, later] = [
+    "Original",
+    "Refused",
+    "Off",
+    "New",
+    "SecondRefused",
+    "SecondNew",
+    "Later",
+  ].map((stage) => `case${letter}${stage}`);
+  const setUp = refusedCorrectionCase(letter, "B", paper, "ten back");
+  const twoOff = [["10.00", "-1.82", "-0.18"]];
+  const alone = `an earlier correction already carried only the change, ${paper}`;
+  const stages = {
+    [original]: setUp[original],
+    [refused]: {
+      ...setUp[refused],
+      record: `${type} to 36.95, 11.00 added, rectified 23.59 + 2.36 (S) dated tomorrow, naming the original`,
+      lines: [["10.00", "33.59", "3.36"]],
+    },
+    [off]: {
+      record: `${type} to 3.95, 33.00 taken off, rectified 33.59 + 3.36 (S), naming the refused correction`,
+      end: `${letter}M`,
+      type,
+      names: refused,
+      lines: [["10.00", "3.59", "0.36"]],
+      rectified: ["33.59", "3.36"],
+    },
+    [again]: {
+      ...bareChange(type, refused, [["10.00", "10.00", "1.00"]]),
+      record: `${type} of +11.00 by differences (I): the change alone, naming the refused correction`,
+      end: `${letter}N`,
+      asks: `the amount replaced would be below zero, ${paper}: the new correction`,
+    },
+    [secondRefused]: {
+      record: `${type} of -2.00 by differences (I) dated tomorrow, naming the correction to 3.95`,
+      end: `${letter}Y`,
+      type,
+      names: off,
+      lines: twoOff,
+      ...REFUSED_FOR_ITS_DATE,
+    },
+    [secondAgain]: {
+      ...bareChange(type, secondRefused, twoOff),
+      record: `${type} of -2.00 by differences (I): the change alone, naming the second refused correction`,
+      end: `${letter}Z`,
+      asks: `${alone}: the new correction`,
+    },
+    [later]: {
+      ...bareChange(type, off, [["10.00", "-0.91", "-0.09"]]),
+      record: `${type} of -1.00 by differences (I), naming the correction to 3.95`,
+      end: `${letter}L`,
+      asks: `${alone}: a later correction on top`,
+    },
+  };
+  return { requests: Object.keys(stages).map((stage) => [stage]), stages };
+}
+
+const REFUSED_CORRECTION_BARE_CHANGE_CASES = [
+  billRefusedTooCase("A", "receipt"),
+  billRefusedTooCase("B", "full invoice"),
+  madeFullInvoiceCase("C"),
+  belowZeroThenAloneCase("D", "receipt"),
+  belowZeroThenAloneCase("E", "full invoice"),
+];
+
+const REFUSED_CORRECTION_BARE_CHANGE = {
+  stages: Object.assign({}, ...REFUSED_CORRECTION_BARE_CHANGE_CASES.map(({ stages }) => stages)),
+  cases: REFUSED_CORRECTION_BARE_CHANGE_CASES.map(({ requests }) => requests),
+  tag: "CI-RCB",
+  title: "Refused correction bare change probe",
   stopCaseOnMismatch: true,
 };
 
@@ -5897,6 +6074,7 @@ async function main() {
       "refused-credit-replacement",
       "refused-reissue-repair",
       "refused-correction-replacement",
+      "refused-correction-bare-change",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -6392,6 +6570,14 @@ async function main() {
       'AEAT refused-correction-replacement expectation: AEAT refused a correction dated in the future (1112) and holds nothing of it; which new correction dated today does it accept? Cases (a) to (l) ask about three forms: (A) the change alone, an "S" of the negative amount rectified 0.00 + 0.00, naming the refused correction; (B) the refused correction repeated with its own figures, naming the refused correction; (C) the same, naming the original. Case (m) asks a separate question: does it accept a correction "I" of 0.00 whose base is +0.01 and whose VAT is -0.01? Cases (n) and (o) ask whether form B is still accepted once a second correction of the same bill has been filed. Fifteen cases, each its own installation and chain, one record per request, all at 10%; in (a) to (l), (n) and (o) every bill is 25.95 dated today. Cases (a) to (f) give ten back: forms A, B and C, each for a receipt (F2, corrected by R5) and then a full invoice to customer A (F1, corrected by R1, form A\'s new one an R4). Each sends the original, a correction "S" to 15.95 dated tomorrow with FechaOperacion today, the form\'s new correction, then a later correction to 13.95 rectified 14.50 + 1.45, naming the refused correction in form A and the new one in forms B and C. Cases (g) to (l) give everything back, in the same order: the original, a correction "I" of -25.95 dated tomorrow (R5, or R4 for the full invoice), then the form\'s new correction. Case (m) is a 20.00 bill paid entirely in advance, with 4.00 of food then cancelled, every record dated today: the advance receipt (F2) of 20.00, 18.18 + 1.82; the final receipt (F2) of 0.00; the advance\'s correction (R5 "I") of -4.00, -3.64 - 0.36; then the final receipt\'s correction (R5 "I") of 0.00, +0.01 - 0.01. Cases (n), a receipt (R5), and (o), a full invoice to customer A (R1), begin like (a) and (b): the original, then the correction "S" to 15.95 dated tomorrow. Then come two corrections "S" dated today, both to 10.95 (9.95 + 1.00) and both naming the refused one: a second correction taking 5.00 more off, rectified 14.50 + 1.45; then the refused one said again (form B) with the bill\'s standing figures, rectified 19.04 + 1.91, which is those figures without its own 10.00 off. Set-up records: every original must be Correcto, every correction dated tomorrow Incorrecto with 1112, and the first three records of (m) Correcto; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The new and later corrections of (a) to (l), the last record of (m) and the last two of (n) and (o) are the questions: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure. A later correction is sent even when the new one is refused; in forms B and C it then names a refused one. The last record of (n) and (o) is sent even when the second correction is refused. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(REFUSED_CORRECTION_REPLACEMENT);
+    return;
+  }
+
+  if (mode === "refused-correction-bare-change") {
+    process.stdout.write(
+      'AEAT refused-correction-bare-change expectation: AEAT refused a correction dated in the future (1112), and Waitron issues it again dated today as the change alone, by differences (I), naming the refused correction. Does AEAT accept that in the four situations below? Five cases, (a) to (e), each its own installation and chain, all at 10%, every bill 25.95 (23.59 + 2.36); (a), (c) and (d) begin with a receipt (F2, corrected by R5), (b) and (e) with a full invoice to customer A (F1, corrected by R1). Every record is dated today unless it says tomorrow. (a) and (b), the bill was refused too and put right first: the bill and its correction "S" to 15.95, both dated tomorrow and sent in one request; the bill issued again, 25.95 rectified 0.00 + 0.00 naming the refused bill (R5 S, or R4 S for the full invoice); the change alone, -10.00; then a later correction of -2.00 (I) naming the bill issued again. (c), the receipt was made a full invoice in between: the receipt; its correction "S" to 15.95 dated tomorrow with FechaOperacion today; a credit of -15.95 (F2) and a full invoice of 15.95 (F1) in one request; the change alone, -10.00 (R5 I); then a later correction of the full invoice to 13.95 (R1 S). (d) and (e) ask about two situations in one chain. First, the amount replaced would be below zero: the bill; a correction "S" to 36.95, 11.00 added, dated tomorrow with FechaOperacion today; a correction "S" to 3.95, 33.00 taken off, rectified 33.59 + 3.36 and naming the refused one; the change alone, +11.00. Then, an earlier correction of the bill already carried only the change: a correction of -2.00 (I) dated tomorrow, naming the correction to 3.95; the change alone, -2.00, naming that refused one; then a later correction of -1.00 (I) naming the correction to 3.95. Set-up records: every record dated tomorrow must be Incorrecto with 1112, and the bills dated today, the bills issued again, the credit, the full invoice and the corrections to 3.95 must be Correcto; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The changes alone and the later corrections are the questions: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure, and stops nothing. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
+    );
+    await runStagedProbe(REFUSED_CORRECTION_BARE_CHANGE);
     return;
   }
 
