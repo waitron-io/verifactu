@@ -4740,6 +4740,178 @@ test("difference-date-2 says a refund AEAT was never sent was not looked up, and
   ]);
 });
 
+// Has the stand-in store difference-date-2's records, then runs the lookup's own command nine days
+// later. The stand-in's replies leave out the fields asked about, so `stated` adds them.
+function runDifferenceDate2Lookup({ stated = {}, spoiled, existing = {} } = {}) {
+  const script = JSON.stringify(new URL("./live-aeat.mjs", import.meta.url).href);
+  const preload = `
+    import https from "node:https";
+    import { syncBuiltinESMExports } from "node:module";
+    import { EventEmitter } from "node:events";
+    import { fileURLToPath } from "node:url";
+    import { createFakeAeat } from ${JSON.stringify(new URL("../dist/testing/fake-aeat.js", import.meta.url).href)};
+    const stated = ${JSON.stringify(stated)};
+    const spoiled = ${JSON.stringify(spoiled ?? null)};
+    const RealDate = Date;
+    const realTimeout = setTimeout;
+    let clock = RealDate.parse("2026-12-25T18:00:00Z");
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [clock])); }
+      static now() { return clock; }
+    };
+    globalThis.setTimeout = (callback, milliseconds, ...args) => {
+      clock += milliseconds;
+      return realTimeout(callback, 0, ...args);
+    };
+    const fake = createFakeAeat({ serverNow: new RealDate(clock), tiempoEsperaInicial: 60 });
+    let bodies = [];
+    https.request = (url, options, callback) => {
+      const req = new EventEmitter();
+      req.destroy = (error) => req.emit("error", error);
+      req.end = (body) => {
+        Promise.resolve().then(async () => {
+          bodies.push(String(body));
+          fake.setServerNow(new RealDate(clock));
+          let xml = await (await fake.fetch(url, { method: "POST", body })).text();
+          if (spoiled && body.includes("-" + spoiled + "</sf:RefExterna>")) {
+            xml = xml.replace("<sfR:EstadoEnvio>Correcto<", "<sfR:EstadoEnvio>Incorrecto<")
+              .replace("<sfR:EstadoRegistro>Correcto</sfR:EstadoRegistro>", "<sfR:EstadoRegistro>Incorrecto</sfR:EstadoRegistro><sfR:CodigoErrorRegistro>9999</sfR:CodigoErrorRegistro><sfR:DescripcionErrorRegistro>invented answer</sfR:DescripcionErrorRegistro>");
+          }
+          for (const [end, fields] of Object.entries(stated)) {
+            if (xml.includes("-" + end + "</sf:NumSerieFactura>")) {
+              xml = xml.replace("<sfRC:TipoHuella>", fields + "<sfRC:TipoHuella>");
+            }
+          }
+          const incoming = new EventEmitter();
+          incoming.statusCode = 200;
+          callback(incoming);
+          incoming.emit("data", Buffer.from(xml));
+          incoming.emit("end");
+        }).catch((error) => req.emit("error", error));
+      };
+      return req;
+    };
+    syncBuiltinESMExports();
+    process.argv = [process.execPath, fileURLToPath(${script}), "difference-date-2"];
+    await import(${script});
+    process.exitCode = 0;
+    clock = RealDate.parse("2027-01-03T18:00:00Z");
+    bodies = [];
+    Object.assign(process.env, ${JSON.stringify({ GITHUB_RUN_ID: "2", ...existing })});
+    process.argv[2] = "difference-date-2-lookup";
+    await import(${script} + "?lookup");
+    process.stdout.write("REQUESTS " + JSON.stringify(bodies) + "\\n");
+  `;
+  const run = spawnSync(process.execPath, ["--input-type=module", "--eval", preload], {
+    encoding: "utf8",
+    timeout: 30_000,
+    env: {
+      PATH: process.env.PATH,
+      AEAT_TEST_NIF: decimalOptions.nif,
+      AEAT_TEST_NAME: "Synthetic Issuer",
+      AEAT_TEST_SYSTEM_NIF: "B12345674",
+      AEAT_TEST_SYSTEM_NAME: "Synthetic Software",
+      AEAT_TEST_RECIPIENT_NIF: decimalOptions.recipientNif,
+      AEAT_TEST_RECIPIENT_NAME: "Synthetic Recipient",
+      AEAT_TEST_CERT_KIND: "personal",
+      AEAT_TEST_P12_BASE64: Buffer.from("synthetic").toString("base64"),
+      AEAT_TEST_P12_PASSWORD: "synthetic",
+      GITHUB_RUN_ID: "51833037698",
+    },
+  });
+  assert.equal(run.error, undefined);
+  const lines = run.stdout.split("\n");
+  const after = (start) =>
+    lines.filter((line) => line.startsWith(start)).map((line) => line.slice(start.length));
+  return {
+    run,
+    requests: JSON.parse(after("REQUESTS ")[0] ?? "null"),
+    found: (stage) =>
+      JSON.parse(after(`AEAT difference-date-2-lookup ${stage} lookup: `)[0] ?? "null"),
+    output: lines.filter((line) => line.startsWith("AEAT difference-date-2-lookup ")).join("\n"),
+  };
+}
+
+const NOT_IN_REPLY = "not in the reply";
+
+test("difference-date-2-lookup sends no record and reports only the fields AEAT's reply states", () => {
+  const { run, requests, found, output } = runDifferenceDate2Lookup({
+    stated: {
+      JI: "<sfRC:TipoFactura>R5</sfRC:TipoFactura><sfRC:TipoRectificativa>I</sfRC:TipoRectificativa><sfRC:FechaOperacion>30-11-2026</sfRC:FechaOperacion>",
+      JO: "<sfRC:TipoFactura>F2</sfRC:TipoFactura>",
+    },
+  });
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const asked = requests.map((body) => {
+    assert.match(body, /<[\w.-]+:ConsultaFactuSistemaFacturacion>/);
+    assert.doesNotMatch(body, /RegFactuSistemaFacturacion|RegistroAlta|RegistroAnulacion/);
+    return [/-(\w+)<\/[\w.-]+:NumSerieFactura>/, /Periodo>(\d\d)</].map(
+      (part) => part.exec(body)[1],
+    );
+  });
+  assert.deepEqual(
+    asked,
+    ["GO", "GI", "JO", "JI"].flatMap((end) => [
+      [end, "11"],
+      [end, "12"],
+    ]),
+  );
+  assert.deepEqual(found("caseJRefund"), {
+    NumSerieFactura: "CI-DFT-RS/20261225/51833037698-JI",
+    finding: "returned under 11-2026, FechaOperacion 30-11-2026",
+    months: {
+      "11-2026": {
+        answer: "found",
+        FechaOperacion: "30-11-2026",
+        FechaExpedicionFactura: "25-12-2026",
+        TipoFactura: "R5",
+        TipoRectificativa: "I",
+        EstadoRegistro: "Correcto",
+      },
+      "12-2026": { answer: "not found" },
+    },
+    clear: true,
+  });
+  // Sent with FechaOperacion, but the reply does not state it.
+  assert.deepEqual(found("caseGRefund").months["12-2026"], {
+    answer: "found",
+    FechaOperacion: NOT_IN_REPLY,
+    FechaExpedicionFactura: "25-12-2026",
+    TipoFactura: NOT_IN_REPLY,
+    TipoRectificativa: NOT_IN_REPLY,
+    EstadoRegistro: "Correcto",
+  });
+  assert.equal(
+    found("caseGRefund").finding,
+    "returned under 12-2026, FechaOperacion not in the reply",
+  );
+  assert.equal(found("caseGReceipt").months["12-2026"].FechaExpedicionFactura, "24-12-2026");
+  assert.equal(found("caseJReceipt").months["11-2026"].FechaExpedicionFactura, "30-11-2026");
+  assert.match(output, /<sfRC:FechaOperacion>30-11-2026</);
+  assert.doesNotMatch(output, new RegExp(`${decimalOptions.nif}|Synthetic`));
+});
+
+test("difference-date-2-lookup says a record in neither month is not found, and fails", () => {
+  const { run, found } = runDifferenceDate2Lookup({ spoiled: "JO" });
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.deepEqual(found("caseJRefund"), {
+    NumSerieFactura: "CI-DFT-RS/20261225/51833037698-JI",
+    finding: "NOT FOUND under 11-2026 or 12-2026",
+    months: { "11-2026": { answer: "not found" }, "12-2026": { answer: "not found" } },
+    clear: false,
+  });
+  assert.equal(found("caseGRefund").clear, true);
+});
+
+test("difference-date-2-lookup refuses a run id without its date", () => {
+  const { run, requests } = runDifferenceDate2Lookup({
+    existing: { AEAT_TEST_EXISTING_RUN_ID: "1" },
+  });
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /run ID and the issue date/);
+  assert.deepEqual(requests, []);
+});
+
 async function runFourBehaviourProbe(
   adjust = () => {},
   failWait = false,

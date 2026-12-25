@@ -53,6 +53,7 @@ on:
           - refused-correction-bare-change
           - difference-date
           - difference-date-2
+          - difference-date-2-lookup
         default: consult
         required: true
       cases:
@@ -76,11 +77,11 @@ on:
         default: "03"
         required: true
       existing_run_id:
-        description: "Run ID embedded in an existing mixed-regime or decimal-variant record: the GitHub run ID, followed by -<attempt> if the record came from a re-run attempt"
+        description: "Run ID embedded in an existing mixed-regime or decimal-variant record: the GitHub run ID, followed by -<attempt> if the record came from a re-run attempt. For difference-date-2-lookup, that run's ID; blank means 51833037698"
         type: string
         required: false
       existing_issue_date:
-        description: Issue date of the existing mixed-regime or decimal-variant record (DD-MM-YYYY)
+        description: Issue date of the existing mixed-regime or decimal-variant record (DD-MM-YYYY). For difference-date-2-lookup, the day that run was made; blank means 25-12-2026
         type: string
         required: false
       legacy_mixed_prefix:
