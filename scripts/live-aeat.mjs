@@ -3258,6 +3258,86 @@ async function lookupRefundMonths(client, header, evidence, stage) {
   };
 }
 
+const DIFFERENCE_DATE_2_RUN = { runId: "51833037698", issueDate: "25-12-2026" };
+
+function differenceDate2Run({
+  AEAT_TEST_EXISTING_RUN_ID: runId,
+  AEAT_TEST_EXISTING_ISSUE_DATE: issueDate,
+}) {
+  if (!runId && !issueDate) return DIFFERENCE_DATE_2_RUN;
+  if (!runId || !/^\d{2}-\d{2}-\d{4}$/.test(issueDate ?? "")) {
+    throw new Error(
+      "Give both the run ID and the issue date (DD-MM-YYYY) of the difference-date-2 run, or neither",
+    );
+  }
+  return { runId, issueDate };
+}
+
+async function lookUpDifferenceDate2(client, header, nif, { runId, issueDate }, report) {
+  const [day, month, year] = issueDate.split("-");
+  const sentAt = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day), 12));
+  const days = [madridDayFrom(sentAt, LAST_DAY_OF_LAST_MONTH), issueDate];
+  let reply;
+  // Offers no submit, so nothing here can send a record.
+  const lookupOnly = {
+    consultar: async (...request) => (reply = await client.consultar(...request)),
+  };
+  let allClear = true;
+  for (const stage of ["caseGReceipt", "caseGRefund", "caseJReceipt", "caseJRefund"]) {
+    const { type, end, day: dated } = DIFFERENCE_DATE_2.stages[stage];
+    const IDFactura = {
+      IDEmisorFactura: nif,
+      NumSerieFactura: `${DIFFERENCE_DATE_2.tag}-${RESTATEMENT_SERIES[type]}/${year}${month}${day}/${runId}-${end}`,
+      FechaExpedicionFactura: madridDayFrom(sentAt, dated ?? 0),
+    };
+    const months = {};
+    for (const asked of days) {
+      const entry = await lookupSentRecord(lookupOnly, header, { IDFactura }, undefined, asked);
+      const problem = entry.unanswered ?? entry.error;
+      let answer = { answer: "not found" };
+      if (problem !== undefined) {
+        answer = { answer: `no clear answer: ${problem}` };
+      } else if (entry.RegistrosEncontrados === 1) {
+        const [row] = reply.registros;
+        const stated = (field) => row.DatosRegistroFacturacion[field] ?? "not in the reply";
+        answer = {
+          answer: "found",
+          FechaOperacion: stated("FechaOperacion"),
+          FechaExpedicionFactura: row.IDFactura.FechaExpedicionFactura,
+          TipoFactura: stated("TipoFactura"),
+          TipoRectificativa: stated("TipoRectificativa"),
+          EstadoRegistro: row.EstadoRegistro,
+        };
+      }
+      months[asked.slice(3)] = answer;
+      report(stage, asked.slice(3), answer);
+    }
+    const answers = Object.entries(months);
+    const found = answers.filter(([, { answer }]) => answer === "found");
+    const unclear = answers.some(([, { answer }]) => answer.startsWith("no clear answer"));
+    let finding = `NOT FOUND under ${Object.keys(months).join(" or ")}`;
+    if (unclear) {
+      finding = "no clear answer for every month";
+    } else if (found.length > 0) {
+      finding = found
+        .map(
+          ([name, { FechaOperacion }]) =>
+            `returned under ${name}, FechaOperacion ${FechaOperacion}`,
+        )
+        .join("; ");
+    }
+    const clear = !unclear && found.length > 0;
+    report(stage, "lookup", {
+      NumSerieFactura: IDFactura.NumSerieFactura,
+      finding,
+      months,
+      clear,
+    });
+    allClear &&= clear;
+  }
+  return allClear;
+}
+
 function creditToZero(type, names) {
   return {
     record: `credit to zero by differences naming the full invoice, customer A as sent (${type} I)`,
@@ -6279,6 +6359,7 @@ async function main() {
       "refused-correction-bare-change",
       "difference-date",
       "difference-date-2",
+      "difference-date-2-lookup",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -6804,6 +6885,34 @@ async function main() {
       print(`${stage} months`, months);
       if (!months.clear) process.exitCode = 1;
     }
+    return;
+  }
+
+  if (mode === "difference-date-2-lookup") {
+    process.stdout.write(
+      'AEAT difference-date-2-lookup: sends no record. It looks up the four records of cases (g) and (j) that an earlier difference-date-2 run sent, each under the month they were issued in and the month before. Each "lookup" line says which month returned that record and what AEAT\'s reply states: "not in the reply" means the reply has no such field. The two receipts were sent without FechaOperacion and the two refunds with it. AEAT\'s reply itself is printed for each record found. Whether FechaOperacion is there is a finding; a record found under neither month, or a lookup without a clear answer, exits 1. Test service only; results do not establish production behaviour.\n',
+    );
+    const identities = [
+      nif,
+      name,
+      required("AEAT_TEST_SYSTEM_NIF"),
+      required("AEAT_TEST_SYSTEM_NAME"),
+      recipient.NIF,
+      recipient.NombreRazon,
+    ];
+    const print = (label, value) =>
+      process.stdout.write(`AEAT ${mode} ${label}: ${outageFlagEvidenceJson(value, identities)}\n`);
+    const clear = await lookUpDifferenceDate2(
+      client,
+      consultaCabecera,
+      nif,
+      differenceDate2Run(process.env),
+      (stage, part, value) => {
+        if (part === "lookup") print(`${stage} lookup`, value);
+        else if (value.answer !== "not found") print(`${stage} ${part} reply`, lastRawReply);
+      },
+    );
+    if (!clear) process.exitCode = 1;
     return;
   }
 
