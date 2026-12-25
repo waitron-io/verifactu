@@ -51,6 +51,7 @@ on:
           - refused-reissue-repair
           - refused-correction-replacement
           - refused-correction-bare-change
+          - difference-date
         default: consult
         required: true
       cases:
