@@ -1064,10 +1064,14 @@ export function replacementAfterCreditPassed(evidence) {
   );
 }
 
-async function lookupSentRecord(client, header, record, submittedState) {
-  const [, month, year] = (record.FechaOperacion ?? record.IDFactura.FechaExpedicionFactura).split(
-    "-",
-  );
+async function lookupSentRecord(
+  client,
+  header,
+  record,
+  submittedState,
+  day = record.FechaOperacion ?? record.IDFactura.FechaExpedicionFactura,
+) {
+  const [, month, year] = day.split("-");
   const entry = { filter: minimalIssuerConsultaFilter(record, year, month) };
   try {
     const result = await client.consultar(header, entry.filter);
@@ -1560,8 +1564,11 @@ function restatementSerialEnd(stage) {
   return `${stage[4]}${{ Restatement: "S", Refund: "I", Replacement: "Q" }[kind] ?? ""}`;
 }
 
+const LAST_DAY_OF_LAST_MONTH = "the last day of last month";
+
 function madridDayFrom(now, days) {
   const today = formatDate(now, madridClock(now).offsetMinutes);
+  if (days === LAST_DAY_OF_LAST_MONTH) return previousSpanishCalendarDate(`01${today.slice(2)}`);
   if (days === -1) return previousSpanishCalendarDate(today);
   if (days === 1) {
     const tomorrow = sameMadridTimeTomorrow(now);
@@ -3128,6 +3135,128 @@ const DIFFERENCE_DATE = {
   title: "Difference date probe",
   stopCaseOnMismatch: true,
 };
+
+function refundedInFull(letter, day, says) {
+  const { original, originalType } = REFUSED_PAPERS.receipt;
+  return {
+    [`case${letter}Receipt`]: {
+      record: original.replace("today", says),
+      end: `${letter}O`,
+      type: originalType,
+      day,
+      lines: BILL_AT_TEN,
+    },
+    [`case${letter}Refund`]: {
+      record: `R5 of -25.95 by differences (I) dated today, naming the receipt, with FechaOperacion ${says}`,
+      end: `${letter}I`,
+      type: "R5",
+      names: `case${letter}Receipt`,
+      operation: true,
+      lines: negated(BILL_AT_TEN),
+      asks: `R5 by differences, a receipt never corrected, all back, with FechaOperacion ${says}`,
+    },
+  };
+}
+
+// The receipt and corrections Waitron filed when it was run through a bill of ten 5.00 dishes and
+// one of 20.00, with 60.00 paid in advance and 10.00 in cash, closed below its advance.
+const BELOW_ITS_ADVANCE = {
+  record:
+    "final receipt of a 70.00 bill less a 60.00 advance, 10.00, 9.13 + 0.87 at 10%, dated yesterday (F2)",
+  type: "F2",
+  day: -1,
+  lines: [["10.00", "9.13", "0.87"]],
+};
+
+function belowItsAdvance(receipt, end, [base, vat], total, asks) {
+  return {
+    record: `R5 of ${total} by differences, ${base} and ${vat} (I) dated today, naming the receipt, with FechaOperacion yesterday`,
+    end,
+    type: "R5",
+    names: receipt,
+    operation: true,
+    lines: [["10.00", base, vat]],
+    asks,
+  };
+}
+
+const DIFFERENCE_DATE_2_CASES = [
+  refundedInFull("G", -1, "yesterday"),
+  {
+    caseHReceipt: { ...BELOW_ITS_ADVANCE, end: "HO" },
+    caseHCorrection: belowItsAdvance(
+      "caseHReceipt",
+      "HI",
+      ["-9.08", "-0.92"],
+      "-10.00",
+      "receipt and correction come to 0.00, with +0.05 base and -0.05 VAT left",
+    ),
+  },
+  {
+    caseIReceipt: { ...BELOW_ITS_ADVANCE, end: "IO" },
+    caseIFirst: belowItsAdvance(
+      "caseIReceipt",
+      "IF",
+      ["-9.09", "-0.91"],
+      "-10.00",
+      "receipt and correction come to 0.00, with +0.04 base and -0.04 VAT left",
+    ),
+    caseISecond: belowItsAdvance(
+      "caseIReceipt",
+      "IS",
+      ["-0.06", "0.06"],
+      "0.00",
+      "a correction of 0.00 with -0.06 base and +0.06 VAT, on a receipt already at 0.00",
+    ),
+  },
+  refundedInFull("J", LAST_DAY_OF_LAST_MONTH, LAST_DAY_OF_LAST_MONTH),
+];
+
+const DIFFERENCE_DATE_2 = {
+  stages: Object.assign({}, ...DIFFERENCE_DATE_2_CASES),
+  cases: DIFFERENCE_DATE_2_CASES.map((stages) => Object.keys(stages).map((stage) => [stage])),
+  tag: "CI-DFT",
+  title: "Difference date probe 2",
+  stopCaseOnMismatch: true,
+};
+
+// The probe has already looked the refund up under its FechaOperacion's month. Where it was issued
+// in another month, asking under that one too shows whether AEAT files it by one date or the other.
+async function lookupRefundMonths(client, header, evidence, stage) {
+  const { record } = evidence[stage] ?? {};
+  const underSale = evidence.consulta?.[stage];
+  if (record === undefined || underSale === undefined) {
+    return { finding: "not looked up: the refund was not sent", clear: false };
+  }
+  const issued = record.IDFactura.FechaExpedicionFactura;
+  const monthOf = (day) => day.slice(3);
+  const answerOf = (day, { unanswered, error, RegistrosEncontrados }) => ({
+    month: monthOf(day),
+    found: (unanswered ?? error) === undefined ? RegistrosEncontrados === 1 : "no clear answer",
+  });
+  const sale = answerOf(record.FechaOperacion, underSale);
+  if (monthOf(issued) === monthOf(record.FechaOperacion)) {
+    return {
+      underFechaOperacionMonth: sale,
+      finding:
+        "FechaOperacion and the issue date share a month, so this lookup cannot tell which one AEAT files it under",
+      clear: sale.found === true,
+    };
+  }
+  const issue = answerOf(issued, await lookupSentRecord(client, header, record, undefined, issued));
+  const answers = {
+    "true,false": "filed under the month of FechaOperacion, not of issue",
+    "false,true": "filed under the month of issue, not of FechaOperacion",
+    "true,true": "found under both months",
+    "false,false": "found under neither month",
+  };
+  return {
+    underFechaOperacionMonth: sale,
+    underIssueMonth: issue,
+    finding: answers[`${sale.found},${issue.found}`] ?? "no clear answer",
+    clear: sale.found === true && issue.found !== "no clear answer",
+  };
+}
 
 function creditToZero(type, names) {
   return {
@@ -6149,6 +6278,7 @@ async function main() {
       "refused-correction-replacement",
       "refused-correction-bare-change",
       "difference-date",
+      "difference-date-2",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -6605,6 +6735,7 @@ async function main() {
     print("complete", evidence);
     for (const finding of stagedFindings(probe, evidence)) print("finding", finding);
     if (!stagedPassed(probe, evidence)) process.exitCode = 1;
+    return { evidence, print };
   };
 
   if (mode === "one-cent-remainder") {
@@ -6660,6 +6791,19 @@ async function main() {
       'AEAT difference-date expectation: every record Correcto. May a correction by differences (TipoRectificativa "I") carry FechaOperacion, the day of the original, when it is issued on a later day? Six cases, (a) to (f), each its own installation and chain, one record per request, all at 10%. Each begins with an original of 25.95 (23.59 + 2.36) dated yesterday; everything after it is dated today, and FechaOperacion, where carried, is yesterday. (a) is a receipt (F2), then an R5 "I" of -10.00 (-9.09 - 0.91) with FechaOperacion; (b) is the same without it. (c) is a full invoice to customer A (F1), then an R1 "I" of -10.00 with FechaOperacion; (d) is the same without it. (e) is a receipt, an R5 "S" restating it to 15.95 (14.50 + 1.45), rectified 23.59 + 2.36, with FechaOperacion, then an R5 "I" of -15.95 naming that R5 and taking it to zero, with FechaOperacion. (f) is a full invoice to customer A, then an R4 "I" of -25.95 taking it to zero, with FechaOperacion. Each "result" line gives AEAT\'s state for that record, and its code and text when it gives them; each "finding" line at the end repeats them for one correction by differences. AceptadoConErrores is a warning, not a pass: it fails the run, as Incorrecto does. If a record is answered anything but Correcto, the rest of its case is not sent, its lines say "not sent", and the next case begins. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup finds it once, Correcto, with the hash sent. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(DIFFERENCE_DATE);
+    return;
+  }
+
+  if (mode === "difference-date-2") {
+    process.stdout.write(
+      'AEAT difference-date-2 expectation: every record Correcto. Four more cases for difference-date, (g) to (j), each its own installation and chain, one record per request, all at 10%. Every correction is an R5 by differences (TipoRectificativa "I") dated today that names its receipt (F2) and carries that receipt\'s day as FechaOperacion. (g) is a receipt of 25.95 (23.59 + 2.36) dated yesterday and never corrected, then a refund of all of it in one step, -25.95 (-23.59 - 2.36). (h) and (i) copy what Waitron files for a bill of ten 5.00 dishes and one of 20.00, with 60.00 paid in advance and 10.00 in cash, that is then brought below its advance; the advance\'s own receipt is not sent. Both begin with the final receipt of 10.00 (9.13 + 0.87) dated yesterday. (h) then sends -10.00 (-9.08 - 0.92): receipt and correction come to 0.00, with +0.05 base and -0.05 VAT left. (i) sends -10.00 (-9.09 - 0.91), then a correction whose own total is 0.00, -0.06 base and +0.06 VAT. (j) is (g) with the receipt dated the last day of last month, so that FechaOperacion and the issue date fall in different months. Each "result" line gives AEAT\'s state for that record, and its code and text when it gives them; each "finding" line at the end repeats them for one correction. Each "months" line says whether the lookup finds a refund, (g)\'s and (j)\'s, under the month of its FechaOperacion and, where the refund was issued in another month, under that month too; which months find it is a finding, but not being found under the month of FechaOperacion fails the run. AceptadoConErrores is a warning, not a pass: it fails the run, as Incorrecto does. If a record is answered anything but Correcto, the rest of its case is not sent, its lines say "not sent", and the next case begins. If the Madrid day changes within (g), (h) or (i), or the month within (j), or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup, under the month of FechaOperacion where it carries one, finds it once, Correcto, with the hash sent, and every months lookup gets a clear answer. Test service only; results do not establish production behaviour.\n',
+    );
+    const { evidence, print } = await runStagedProbe(DIFFERENCE_DATE_2);
+    for (const stage of ["caseGRefund", "caseJRefund"]) {
+      const months = await lookupRefundMonths(client, consultaCabecera, evidence, stage);
+      print(`${stage} months`, months);
+      if (!months.clear) process.exitCode = 1;
+    }
     return;
   }
 

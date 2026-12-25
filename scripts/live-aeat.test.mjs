@@ -4585,6 +4585,161 @@ for (const outcome of ["expected", "fresh-warning", "transport-failure"]) {
   });
 }
 
+// Runs the mode's own command against the library's stand-in for AEAT. The reply to the record
+// whose number ends in `spoiled.end` is changed to `spoiled.state`.
+function runDifferenceDate2({ now = "2026-12-25T18:00:00Z", spoiled } = {}) {
+  const target = new URL("./live-aeat.mjs", import.meta.url).href;
+  const preload = `
+    import assert from "node:assert/strict";
+    import https from "node:https";
+    import { syncBuiltinESMExports } from "node:module";
+    import { EventEmitter } from "node:events";
+    import { fileURLToPath } from "node:url";
+    import { createFakeAeat } from ${JSON.stringify(new URL("../dist/testing/fake-aeat.js", import.meta.url).href)};
+    const spoiled = ${JSON.stringify(spoiled ?? null)};
+    const RealDate = Date;
+    const realTimeout = setTimeout;
+    let clock = RealDate.parse(${JSON.stringify(now)});
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [clock])); }
+      static now() { return clock; }
+    };
+    globalThis.setTimeout = (callback, milliseconds, ...args) => {
+      clock += milliseconds;
+      return realTimeout(callback, 0, ...args);
+    };
+    const fake = createFakeAeat({ serverNow: new RealDate(clock), tiempoEsperaInicial: 60 });
+    https.request = (url, options, callback) => {
+      assert.equal(new URL(url).hostname, "prewww1.aeat.es");
+      const req = new EventEmitter();
+      req.destroy = (error) => req.emit("error", error);
+      req.end = (body) => {
+        Promise.resolve().then(async () => {
+          fake.setServerNow(new RealDate(clock));
+          let xml = await (await fake.fetch(url, { method: "POST", body })).text();
+          if (spoiled && xml.includes("<sfR:EstadoRegistro>") && body.includes("-" + spoiled.end + "</sf:RefExterna>")) {
+            xml = xml.replace("<sfR:EstadoEnvio>Correcto<", "<sfR:EstadoEnvio>" + spoiled.batch + "<")
+              .replace("<sfR:EstadoRegistro>Correcto</sfR:EstadoRegistro>", "<sfR:EstadoRegistro>" + spoiled.state + "</sfR:EstadoRegistro><sfR:CodigoErrorRegistro>9999</sfR:CodigoErrorRegistro><sfR:DescripcionErrorRegistro>invented answer</sfR:DescripcionErrorRegistro>");
+          }
+          const incoming = new EventEmitter();
+          incoming.statusCode = 200;
+          callback(incoming);
+          incoming.emit("data", Buffer.from(xml));
+          incoming.emit("end");
+        }).catch((error) => req.emit("error", error));
+      };
+      return req;
+    };
+    syncBuiltinESMExports();
+    process.argv = [process.execPath, fileURLToPath(${JSON.stringify(target)}), "difference-date-2"];
+    await import(${JSON.stringify(target)});
+  `;
+  const run = spawnSync(process.execPath, ["--input-type=module", "--eval", preload], {
+    encoding: "utf8",
+    timeout: 30_000,
+    env: {
+      PATH: process.env.PATH,
+      AEAT_TEST_NIF: decimalOptions.nif,
+      AEAT_TEST_NAME: "Synthetic Issuer",
+      AEAT_TEST_SYSTEM_NIF: "B12345674",
+      AEAT_TEST_SYSTEM_NAME: "Synthetic Software",
+      AEAT_TEST_RECIPIENT_NIF: decimalOptions.recipientNif,
+      AEAT_TEST_RECIPIENT_NAME: "Synthetic Recipient",
+      AEAT_TEST_CERT_KIND: "personal",
+      AEAT_TEST_P12_BASE64: Buffer.from("synthetic").toString("base64"),
+      AEAT_TEST_P12_PASSWORD: "synthetic",
+      GITHUB_RUN_ID: "1",
+    },
+  });
+  assert.equal(run.error, undefined);
+  const printed = (label) =>
+    run.stdout
+      .split("\n")
+      .filter((line) => line.startsWith(`AEAT difference-date-2 ${label}: `))
+      .map((line) => JSON.parse(line.slice(`AEAT difference-date-2 ${label}: `.length)));
+  return { run, printed, evidence: printed("complete")[0] };
+}
+
+test("difference-date-2 sends the four chains and says which month finds each refund", () => {
+  const { run, printed, evidence } = runDifferenceDate2();
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const sent = Object.entries(evidence)
+    .filter(([stage]) => stage.startsWith("case"))
+    .map(([stage, { record }]) => [
+      stage.slice(4),
+      record.TipoFactura,
+      record.IDFactura.FechaExpedicionFactura,
+      record.FechaOperacion ?? null,
+      record.FacturasRectificadas?.IDFacturaRectificada[0].NumSerieFactura.split("-").at(-1) ??
+        null,
+      record.Desglose.map((line) => [line.BaseImponibleOimporteNoSujeto, line.CuotaRepercutida]),
+      record.ImporteTotal,
+    ]);
+  assert.deepEqual(sent, [
+    ["GReceipt", "F2", "24-12-2026", null, null, [["23.59", "2.36"]], "25.95"],
+    ["GRefund", "R5", "25-12-2026", "24-12-2026", "GO", [["-23.59", "-2.36"]], "-25.95"],
+    ["HReceipt", "F2", "24-12-2026", null, null, [["9.13", "0.87"]], "10.00"],
+    ["HCorrection", "R5", "25-12-2026", "24-12-2026", "HO", [["-9.08", "-0.92"]], "-10.00"],
+    ["IReceipt", "F2", "24-12-2026", null, null, [["9.13", "0.87"]], "10.00"],
+    ["IFirst", "R5", "25-12-2026", "24-12-2026", "IO", [["-9.09", "-0.91"]], "-10.00"],
+    ["ISecond", "R5", "25-12-2026", "24-12-2026", "IO", [["-0.06", "0.06"]], "0.00"],
+    ["JReceipt", "F2", "30-11-2026", null, null, [["23.59", "2.36"]], "25.95"],
+    ["JRefund", "R5", "25-12-2026", "30-11-2026", "JO", [["-23.59", "-2.36"]], "-25.95"],
+  ]);
+  assert.deepEqual(printed("caseGRefund months"), [
+    {
+      underFechaOperacionMonth: { month: "12-2026", found: true },
+      finding:
+        "FechaOperacion and the issue date share a month, so this lookup cannot tell which one AEAT files it under",
+      clear: true,
+    },
+  ]);
+  assert.deepEqual(printed("caseJRefund months"), [
+    {
+      underFechaOperacionMonth: { month: "11-2026", found: true },
+      underIssueMonth: { month: "12-2026", found: false },
+      finding: "filed under the month of FechaOperacion, not of issue",
+      clear: true,
+    },
+  ]);
+});
+
+test("difference-date-2 on the first of January dates its receipts in December", () => {
+  const { run, printed, evidence } = runDifferenceDate2({ now: "2027-01-01T18:00:00Z" });
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  for (const letter of ["G", "J"]) {
+    assert.equal(evidence[`case${letter}Refund`].record.FechaOperacion, "31-12-2026");
+    assert.deepEqual(printed(`case${letter}Refund months`)[0].underIssueMonth, {
+      month: "01-2027",
+      found: false,
+    });
+  }
+});
+
+for (const [state, batch] of [
+  ["AceptadoConErrores", "ParcialmenteCorrecto"],
+  ["Incorrecto", "Incorrecto"],
+]) {
+  test(`difference-date-2 fails on ${state} and stops only that chain`, () => {
+    const { run, printed, evidence } = runDifferenceDate2({ spoiled: { end: "IF", state, batch } });
+    assert.equal(run.status, 1, run.stderr + run.stdout);
+    const [result] = printed("caseIFirst result");
+    assert.equal(result.EstadoRegistro, state);
+    assert.match(evidence.caseISecond.notSent, /^not sent/);
+    assert.equal(evidence.caseJRefund.line.EstadoRegistro, "Correcto");
+  });
+}
+
+test("difference-date-2 says a refund AEAT was never sent was not looked up, and fails", () => {
+  const { run, printed } = runDifferenceDate2({
+    spoiled: { end: "JO", state: "Incorrecto", batch: "Incorrecto" },
+  });
+  assert.equal(run.status, 1);
+  assert.deepEqual(printed("caseJRefund months"), [
+    { finding: "not looked up: the refund was not sent", clear: false },
+  ]);
+});
+
 async function runFourBehaviourProbe(
   adjust = () => {},
   failWait = false,

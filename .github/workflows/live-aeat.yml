@@ -52,6 +52,7 @@ on:
           - refused-correction-replacement
           - refused-correction-bare-change
           - difference-date
+          - difference-date-2
         default: consult
         required: true
       cases:
