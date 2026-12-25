@@ -112,7 +112,8 @@ La regla de la AEAT es sencilla: si un envío no recibe respuesta,
 
 Mientras esperas, puedes [consultar los registros](/verifactu/es/guides/lookup/). Si coincide con
 tu huella, la AEAT lo guardó, aunque no recibirás un justificante (`CSV`) de ese envío. No encontrar
-nada no demuestra que la AEAT no lo recibiera.
+nada no demuestra que la AEAT no lo recibiera, y tampoco lo demuestra una consulta con
+[registros que no se pudieron leer](/verifactu/es/guides/lookup/#comprueba-si-hay-registros-que-no-se-pudieron-leer).
 
 Algunos fallos indican algo que debes corregir antes de volver a enviar. Un SOAP fault cuyo
 `faultCode` termina en `Client` significa que la AEAT no pudo aceptar el mensaje, y `faultReason`

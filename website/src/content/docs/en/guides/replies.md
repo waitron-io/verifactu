@@ -109,7 +109,8 @@ AEAT's rule is simple: if a send gets no reply,
 
 While you wait, you can [look the records up](/verifactu/en/guides/lookup/). A match with
 your fingerprint means AEAT stored it, though you won't get a receipt (`CSV`) for that send.
-Finding nothing doesn't prove AEAT never got it.
+Finding nothing doesn't prove AEAT never got it, and neither does a lookup that lists
+[records it couldn't read](/verifactu/en/guides/lookup/#check-for-records-that-couldnt-be-read).
 
 Some failures point to something to fix before you send again. A SOAP fault whose `faultCode` ends
 in `Client` means AEAT couldn't accept the message, and `faultReason` says why. An HTTP 4xx code

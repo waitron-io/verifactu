@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createFakeAeat, keyOf } from "./fake-aeat.js";
 import { createClient } from "../client.js";
 import { parseRespuestaSuministro, resolveEstadoEfectivo } from "../xml/parse-suministro.js";
-import type { RegistroAlta, RegistroAnulacion } from "../types.js";
+import type { IDFactura, RegistroAlta, RegistroAnulacion } from "../types.js";
 import { serializeConsulta, serializeEnvio } from "../xml/serialize.js";
 import { parseEnvio } from "../xml/parse-request.js";
 import { withoutNif } from "../../test/fixtures.js";
@@ -2271,6 +2271,37 @@ describe("fake AEAT — consulta pagination + RefExterna echo + state hooks", ()
     expect(page2.registros).toHaveLength(1);
     expect(page2.IndicadorPaginacion).toBe("N");
     expect(page2.ClavePaginacion).toBeUndefined();
+  });
+
+  it("sweeps every page when a page ends on a record whose state is unknown", async () => {
+    const aeat = createFakeAeat({ consultaPageSize: 2 });
+    for (const numSerie of ["A/1", "A/2", "A/3"]) {
+      await aeat.client().submit(cabecera, [{ RegistroAlta: altaFixture(numSerie) }]);
+    }
+    aeat.annul(keyOf(altaFixture("A/2")));
+    const client = createClient({
+      endpoint: "https://fake.test/soap",
+      fetch: async (url, init) => {
+        const reply = await (await aeat.fetch(url, init)).text();
+        return new Response(reply.replace(">Anulado<", ">Bloqueado<"));
+      },
+    });
+
+    const read: string[] = [];
+    const unread: (string | undefined)[] = [];
+    let cursor: IDFactura | undefined;
+    do {
+      const page = await client.consultar(cabecera, {
+        Ejercicio: "2026",
+        Periodo: "07",
+        ClavePaginacion: cursor,
+      });
+      read.push(...page.registros.map((r) => r.IDFactura.NumSerieFactura));
+      unread.push(...page.registrosNoLeidos.map((r) => r.NumSerieFactura));
+      cursor = page.ClavePaginacion;
+    } while (cursor !== undefined);
+    expect(read).toEqual(["A/1", "A/3"]);
+    expect(unread).toEqual(["A/2"]);
   });
 
   it("reports no further pages when the filtered set exactly fills one page", async () => {

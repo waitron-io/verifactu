@@ -40,25 +40,45 @@ Leave out the invoice number and date to get every record for the month. You can
 Add `DatosAdicionalesRespuesta` if you also want the seller's name or software details in each
 result. AEAT warns that this makes the lookup slower.
 
+## Check for records that couldn't be read
+
+If the library can't read one record in AEAT's reply, for example because it has a state the library
+doesn't know, you still get the others in `registros`. The unread record goes in
+`registrosNoLeidos`, with the reason in `motivo` and, when they can be read, its `NumSerieFactura`
+and your `RefExterna`:
+
+```ts
+for (const unread of result.registrosNoLeidos) {
+  console.warn(unread.motivo, unread.NumSerieFactura, unread.RefExterna);
+}
+```
+
+Check this list on every page. While it has anything in it, a record you don't find in `registros`
+may still be at AEAT. If an entry has no number and no reference, it could be any of the records you
+asked about. A reply whose envelope, result or page marker can't be read still throws an error.
+
 ## Get every page
 
 A month can return more records than fit in one reply. When `IndicadorPaginacion` is `"S"`, pass
 the reply's `ClavePaginacion` back in your next lookup:
 
 ```ts
-import type { RegistroConsultado } from "@waitron/verifactu";
+import type { RegistroConsultado, RegistroNoLeido } from "@waitron/verifactu";
 
 const month = { Ejercicio: "2026", Periodo: "07" };
 const all: RegistroConsultado[] = [];
+const unread: RegistroNoLeido[] = [];
 let page = await client.consultar(cabecera, month);
 all.push(...page.registros);
+unread.push(...page.registrosNoLeidos);
 
 while (page.IndicadorPaginacion === "S") {
   page = await client.consultar(cabecera, { ...month, ClavePaginacion: page.ClavePaginacion });
   all.push(...page.registros);
+  unread.push(...page.registrosNoLeidos);
 }
 
-console.log(all.length); // 1
+console.log(all.length, unread.length); // 1 0
 ```
 
 ## Invoices issued to you
