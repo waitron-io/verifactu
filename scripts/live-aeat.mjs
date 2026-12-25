@@ -2372,7 +2372,12 @@ function buildStagedRecords({ stages: specs, tag, title }, options, stages, now,
         type: spec.type,
         named,
         rectified: spec.rectified,
-        operationDate: spec.operation ? named.IDFactura.FechaExpedicionFactura : undefined,
+        operationDate:
+          typeof spec.operation === "number"
+            ? madridDayFrom(now, spec.operation)
+            : spec.operation
+              ? named.IDFactura.FechaExpedicionFactura
+              : undefined,
         description: `${title}: case ${letter} ${stage.slice(5)}`,
         lines: spec.lines,
         previous: built.at(-1),
@@ -3053,6 +3058,74 @@ const REFUSED_CORRECTION_BARE_CHANGE = {
   cases: REFUSED_CORRECTION_BARE_CHANGE_CASES.map(({ requests }) => requests),
   tag: "CI-RCB",
   title: "Refused correction bare change probe",
+  stopCaseOnMismatch: true,
+};
+
+function datedYesterday(letter, paper) {
+  const { originalType: type, original } = REFUSED_PAPERS[paper];
+  return {
+    record: original.replace("today", "yesterday"),
+    end: `${letter}O`,
+    type,
+    day: -1,
+    lines: BILL_AT_TEN,
+  };
+}
+
+// Every record is expected Correcto, so AceptadoConErrores, a warning, fails the run.
+function differenceDateCase(letter, paper, type, change, dated) {
+  const [original, correction] = ["Original", "Correction"].map((stage) => `case${letter}${stage}`);
+  const ten = change === "ten back";
+  const date = dated ? "with FechaOperacion yesterday" : "without FechaOperacion";
+  return {
+    [original]: datedYesterday(letter, paper),
+    [correction]: {
+      record: `${type} of ${ten ? "-10.00" : "-25.95"} by differences (I) dated today, naming the original, ${date}`,
+      end: `${letter}I`,
+      type,
+      names: original,
+      operation: dated ? -1 : undefined,
+      lines: ten ? [["10.00", "-9.09", "-0.91"]] : negated(BILL_AT_TEN),
+      asks: `${type} by differences, ${change}, ${date}`,
+    },
+  };
+}
+
+const DIFFERENCE_DATE_CASES = [
+  differenceDateCase("A", "receipt", "R5", "ten back", true),
+  differenceDateCase("B", "receipt", "R5", "ten back", false),
+  differenceDateCase("C", "full invoice", "R1", "ten back", true),
+  differenceDateCase("D", "full invoice", "R1", "ten back", false),
+  {
+    caseEOriginal: datedYesterday("E", "receipt"),
+    caseERestatement: {
+      record:
+        "R5 to 15.95, rectified 23.59 + 2.36 (S) dated today, naming the original, with FechaOperacion yesterday",
+      end: "ES",
+      type: "R5",
+      names: "caseEOriginal",
+      operation: -1,
+      ...FIFTEEN_LEFT,
+    },
+    caseECorrection: {
+      record:
+        "R5 of -15.95 by differences (I) dated today, taking the receipt's last version to zero and naming it, with FechaOperacion yesterday",
+      end: "EI",
+      type: "R5",
+      names: "caseERestatement",
+      operation: -1,
+      lines: negated(FIFTEEN_LEFT.lines),
+      asks: "R5 by differences, the last version to zero, with FechaOperacion yesterday",
+    },
+  },
+  differenceDateCase("F", "full invoice", "R4", "all back", true),
+];
+
+const DIFFERENCE_DATE = {
+  stages: Object.assign({}, ...DIFFERENCE_DATE_CASES),
+  cases: DIFFERENCE_DATE_CASES.map((stages) => Object.keys(stages).map((stage) => [stage])),
+  tag: "CI-DFO",
+  title: "Difference date probe",
   stopCaseOnMismatch: true,
 };
 
@@ -6075,6 +6148,7 @@ async function main() {
       "refused-reissue-repair",
       "refused-correction-replacement",
       "refused-correction-bare-change",
+      "difference-date",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -6578,6 +6652,14 @@ async function main() {
       'AEAT refused-correction-bare-change expectation: AEAT refused a correction dated in the future (1112), and Waitron issues it again dated today as the change alone, by differences (I), naming the refused correction. Does AEAT accept that in the four situations below? Five cases, (a) to (e), each its own installation and chain, all at 10%, every bill 25.95 (23.59 + 2.36); (a), (c) and (d) begin with a receipt (F2, corrected by R5), (b) and (e) with a full invoice to customer A (F1, corrected by R1). Every record is dated today unless it says tomorrow. (a) and (b), the bill was refused too and put right first: the bill and its correction "S" to 15.95, both dated tomorrow and sent in one request; the bill issued again, 25.95 rectified 0.00 + 0.00 naming the refused bill (R5 S, or R4 S for the full invoice); the change alone, -10.00; then a later correction of -2.00 (I) naming the bill issued again. (c), the receipt was made a full invoice in between: the receipt; its correction "S" to 15.95 dated tomorrow with FechaOperacion today; a credit of -15.95 (F2) and a full invoice of 15.95 (F1) in one request; the change alone, -10.00 (R5 I); then a later correction of the full invoice to 13.95 (R1 S). (d) and (e) ask about two situations in one chain. First, the amount replaced would be below zero: the bill; a correction "S" to 36.95, 11.00 added, dated tomorrow with FechaOperacion today; a correction "S" to 3.95, 33.00 taken off, rectified 33.59 + 3.36 and naming the refused one; the change alone, +11.00. Then, an earlier correction of the bill already carried only the change: a correction of -2.00 (I) dated tomorrow, naming the correction to 3.95; the change alone, -2.00, naming that refused one; then a later correction of -1.00 (I) naming the correction to 3.95. Set-up records: every record dated tomorrow must be Incorrecto with 1112, and the bills dated today, the bills issued again, the credit, the full invoice and the corrections to 3.95 must be Correcto; if one is not, the rest of its case is not sent, its lines say "not sent", and the next case begins. The changes alone and the later corrections are the questions: each "finding" line at the end gives AEAT\'s answer, and Correcto, AceptadoConErrores or Incorrecto is a finding, not a failure, and stops nothing. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every set-up record is answered and looked up as expected and every finding is clear: its reply was read and its lookup agrees with it. Test service only; results do not establish production behaviour.\n',
     );
     await runStagedProbe(REFUSED_CORRECTION_BARE_CHANGE);
+    return;
+  }
+
+  if (mode === "difference-date") {
+    process.stdout.write(
+      'AEAT difference-date expectation: every record Correcto. May a correction by differences (TipoRectificativa "I") carry FechaOperacion, the day of the original, when it is issued on a later day? Six cases, (a) to (f), each its own installation and chain, one record per request, all at 10%. Each begins with an original of 25.95 (23.59 + 2.36) dated yesterday; everything after it is dated today, and FechaOperacion, where carried, is yesterday. (a) is a receipt (F2), then an R5 "I" of -10.00 (-9.09 - 0.91) with FechaOperacion; (b) is the same without it. (c) is a full invoice to customer A (F1), then an R1 "I" of -10.00 with FechaOperacion; (d) is the same without it. (e) is a receipt, an R5 "S" restating it to 15.95 (14.50 + 1.45), rectified 23.59 + 2.36, with FechaOperacion, then an R5 "I" of -15.95 naming that R5 and taking it to zero, with FechaOperacion. (f) is a full invoice to customer A, then an R4 "I" of -25.95 taking it to zero, with FechaOperacion. Each "result" line gives AEAT\'s state for that record, and its code and text when it gives them; each "finding" line at the end repeats them for one correction by differences. AceptadoConErrores is a warning, not a pass: it fails the run, as Incorrecto does. If a record is answered anything but Correcto, the rest of its case is not sent, its lines say "not sent", and the next case begins. If the Madrid day changes within a case, or a request gets no readable answer, no more records are sent at all. Exit 0 only when every record is Correcto and its lookup finds it once, Correcto, with the hash sent. Test service only; results do not establish production behaviour.\n',
+    );
+    await runStagedProbe(DIFFERENCE_DATE);
     return;
   }
 
