@@ -3,6 +3,8 @@ import {
   parseRespuestaConsulta,
   type DatosPresentacionConsulta,
   type EstadoRegistroConsulta,
+  type RegistroNoLeido,
+  type RespuestaConsulta,
 } from "./parse-consulta.js";
 
 const RESPONSE = `<?xml version="1.0" encoding="UTF-8"?>
@@ -161,6 +163,14 @@ const SCHEMA_SHAPED = `<?xml version="1.0" encoding="UTF-8"?>
     </soap:Body>
   </soap:Envelope>`;
 
+/** The reason given for the reply's only record, which must be listed as unread. */
+function unreadReason(xml: string): string | undefined {
+  const { registros, registrosNoLeidos } = parseRespuestaConsulta(xml);
+  expect(registros).toEqual([]);
+  expect(registrosNoLeidos).toHaveLength(1);
+  return registrosNoLeidos[0]?.motivo;
+}
+
 describe("parseRespuestaConsulta", () => {
   it("reads a namespace-qualified response with the schema's required wrappers and order", () => {
     const response = parseRespuestaConsulta(SCHEMA_SHAPED);
@@ -183,6 +193,27 @@ describe("parseRespuestaConsulta", () => {
         TimestampPresentacion: "2026-07-21T09:00:00+02:00",
         IdPeticion: "PET-42",
       },
+    });
+  });
+
+  // The envelope AEAT's test service sends: an empty header, a Body attribute and line breaks.
+  it("reads a complete reply with every form of well-formed XML", () => {
+    const body = SCHEMA_SHAPED.match(/<soap:Body>[\s\S]*<\/soap:Body>/)![0]
+      .replace("<soap:Body>", '<soap:Body Id="Body">')
+      .replace(
+        "<rc:Huella>ABC</rc:Huella>",
+        "<!-- note --><rc:Huella><![CDATA[A<B&C]]></rc:Huella>",
+      )
+      .replace("<rc:TipoHuella>01</rc:TipoHuella>", "<rc:RefExterna>a &amp; b</rc:RefExterna>");
+    const xml =
+      '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\n<!-- note -->\n' +
+      SCHEMA_SHAPED.match(/<soap:Envelope[^>]*>/)![0] +
+      `\n<soap:Header></soap:Header>\n${body}\n</soap:Envelope>\n`;
+    const parsed = parseRespuestaConsulta(xml);
+    expect(parsed.registrosNoLeidos).toEqual([]);
+    expect(parsed.registros[0]?.DatosRegistroFacturacion).toMatchObject({
+      Huella: "A<B&C",
+      RefExterna: "a & b",
     });
   });
 
@@ -278,12 +309,12 @@ describe("parseRespuestaConsulta", () => {
   it("rejects a record missing its required data block or modification timestamp", () => {
     const dataBlock =
       "<rc:DatosRegistroFacturacion><rc:TipoHuella>01</rc:TipoHuella><rc:Huella>ABC</rc:Huella></rc:DatosRegistroFacturacion>";
-    expect(() => parseRespuestaConsulta(SCHEMA_SHAPED.replace(dataBlock, ""))).toThrow(
+    expect(unreadReason(SCHEMA_SHAPED.replace(dataBlock, ""))).toContain(
       "Consulta record is missing DatosRegistroFacturacion",
     );
     const timestamp =
       "<rc:TimestampUltimaModificacion>2026-07-21T09:10:00+02:00</rc:TimestampUltimaModificacion>";
-    expect(() => parseRespuestaConsulta(SCHEMA_SHAPED.replace(timestamp, ""))).toThrow(
+    expect(unreadReason(SCHEMA_SHAPED.replace(timestamp, ""))).toContain(
       "Consulta record is missing TimestampUltimaModificacion",
     );
   });
@@ -308,33 +339,33 @@ describe("parseRespuestaConsulta", () => {
   it("rejects a repeated or text-only data block", () => {
     const dataBlock =
       "<rc:DatosRegistroFacturacion><rc:TipoHuella>01</rc:TipoHuella><rc:Huella>ABC</rc:Huella></rc:DatosRegistroFacturacion>";
-    expect(() =>
-      parseRespuestaConsulta(SCHEMA_SHAPED.replace(dataBlock, dataBlock + dataBlock)),
-    ).toThrow("DatosRegistroFacturacion must appear once");
-    expect(() =>
-      parseRespuestaConsulta(
+    expect(unreadReason(SCHEMA_SHAPED.replace(dataBlock, dataBlock + dataBlock))).toContain(
+      "DatosRegistroFacturacion must appear once",
+    );
+    expect(
+      unreadReason(
         SCHEMA_SHAPED.replace(
           dataBlock,
           "<rc:DatosRegistroFacturacion>x</rc:DatosRegistroFacturacion>",
         ),
       ),
-    ).toThrow("DatosRegistroFacturacion must contain a record");
+    ).toContain("DatosRegistroFacturacion must contain a record");
   });
 
   it("rejects a blank timestamp and reports a missing state wrapper directly", () => {
     const timestamp =
       "<rc:TimestampUltimaModificacion>2026-07-21T09:10:00+02:00</rc:TimestampUltimaModificacion>";
-    expect(() =>
-      parseRespuestaConsulta(
+    expect(
+      unreadReason(
         SCHEMA_SHAPED.replace(
           timestamp,
           "<rc:TimestampUltimaModificacion>   </rc:TimestampUltimaModificacion>",
         ),
       ),
-    ).toThrow("Consulta record is missing TimestampUltimaModificacion");
+    ).toContain("Consulta record is missing TimestampUltimaModificacion");
     const stateBlock =
       "<rc:EstadoRegistro>\n            <rc:TimestampUltimaModificacion>2026-07-21T09:10:00+02:00</rc:TimestampUltimaModificacion>\n            <rc:EstadoRegistro>Correcto</rc:EstadoRegistro>\n          </rc:EstadoRegistro>";
-    expect(() => parseRespuestaConsulta(SCHEMA_SHAPED.replace(stateBlock, ""))).toThrow(
+    expect(unreadReason(SCHEMA_SHAPED.replace(stateBlock, ""))).toContain(
       "Consulta record is missing EstadoRegistro",
     );
   });
@@ -342,9 +373,9 @@ describe("parseRespuestaConsulta", () => {
   it("rejects a repeated stored-state wrapper", () => {
     const stateBlock =
       "<rc:EstadoRegistro>\n            <rc:TimestampUltimaModificacion>2026-07-21T09:10:00+02:00</rc:TimestampUltimaModificacion>\n            <rc:EstadoRegistro>Correcto</rc:EstadoRegistro>\n          </rc:EstadoRegistro>";
-    expect(() =>
-      parseRespuestaConsulta(SCHEMA_SHAPED.replace(stateBlock, stateBlock + stateBlock)),
-    ).toThrow("EstadoRegistro must appear once");
+    expect(unreadReason(SCHEMA_SHAPED.replace(stateBlock, stateBlock + stateBlock))).toContain(
+      "EstadoRegistro must appear once",
+    );
   });
 
   it.each([
@@ -359,9 +390,9 @@ describe("parseRespuestaConsulta", () => {
       "<DescripcionErrorRegistro>Error de bloque.</DescripcionErrorRegistro>",
     ],
   ])("rejects a repeated stored-state %s field", (field, element) => {
-    expect(() =>
-      parseRespuestaConsulta(WITH_ERROR_DETAIL.replace(element, element + element)),
-    ).toThrow(`EstadoRegistro.${field} must appear once`);
+    expect(unreadReason(WITH_ERROR_DETAIL.replace(element, element + element))).toContain(
+      `EstadoRegistro.${field} must appear once`,
+    );
   });
 
   it.each([
@@ -375,7 +406,7 @@ describe("parseRespuestaConsulta", () => {
     expect(current).toBeDefined();
     const errorField =
       field === "TimestampPresentacion" ? "DatosPresentacion.TimestampPresentacion" : field;
-    expect(() => parseRespuestaConsulta(source.replace(current!, invalid))).toThrow(
+    expect(unreadReason(source.replace(current!, invalid))).toContain(
       `${errorField} must be an XML Schema dateTime`,
     );
   });
@@ -421,9 +452,7 @@ describe("parseRespuestaConsulta", () => {
       "<EstadoRegistro>Correcto</EstadoRegistro>",
       "<EstadoRegistro>Correcta</EstadoRegistro>",
     );
-    expect(() => parseRespuestaConsulta(invalid)).toThrow(
-      "Unexpected consulta record state: Correcta",
-    );
+    expect(unreadReason(invalid)).toContain("Unexpected consulta record state: Correcta");
   });
 
   it("exposes no CSV field at all", () => {
@@ -567,7 +596,7 @@ describe("parseRespuestaConsulta", () => {
       `<${field}>${invalid}</${field}>`,
     );
     expect(xml).not.toBe(RESPONSE);
-    expect(() => parseRespuestaConsulta(xml)).toThrow(`IDFactura.${field}`);
+    expect(unreadReason(xml)).toContain(`IDFactura.${field}`);
   });
 
   it("uses response-specific wording for an invalid record NIF", () => {
@@ -575,7 +604,7 @@ describe("parseRespuestaConsulta", () => {
       "<IDEmisorFactura>89890001K</IDEmisorFactura>",
       "<IDEmisorFactura>12345678</IDEmisorFactura>",
     );
-    expect(() => parseRespuestaConsulta(xml)).toThrow(
+    expect(unreadReason(xml)).toMatch(
       /^IDFactura.IDEmisorFactura must contain exactly 9 characters$/,
     );
   });
@@ -591,9 +620,7 @@ describe("parseRespuestaConsulta", () => {
 
   it("rejects a stored record whose invoice identity is incomplete", () => {
     const xml = RESPONSE.replace("<NumSerieFactura>12345678/G33</NumSerieFactura>", "");
-    expect(() => parseRespuestaConsulta(xml)).toThrow(
-      "IDFactura must contain one invoice identity",
-    );
+    expect(unreadReason(xml)).toContain("IDFactura must contain one invoice identity");
   });
 
   it("extracts the error detail and DatosPresentacion nested inside EstadoRegistro/the record", () => {
@@ -618,7 +645,7 @@ describe("parseRespuestaConsulta", () => {
   ])("requires %s when DatosPresentacion is present", (field, element) => {
     const xml = WITH_ERROR_DETAIL.replace(element, "");
     expect(xml).not.toBe(WITH_ERROR_DETAIL);
-    expect(() => parseRespuestaConsulta(xml)).toThrow(`DatosPresentacion.${field}`);
+    expect(unreadReason(xml)).toContain(`DatosPresentacion.${field}`);
   });
 
   it.each([
@@ -630,15 +657,15 @@ describe("parseRespuestaConsulta", () => {
       `<${field}>${invalid}</${field}>`,
     );
     expect(xml).not.toBe(WITH_ERROR_DETAIL);
-    expect(() => parseRespuestaConsulta(xml)).toThrow(`DatosPresentacion.${field}`);
+    expect(unreadReason(xml)).toContain(`DatosPresentacion.${field}`);
   });
 
   it("rejects a repeated DatosPresentacion block", () => {
     const block = WITH_ERROR_DETAIL.match(/<DatosPresentacion>[\s\S]*?<\/DatosPresentacion>/)?.[0];
     expect(block).toBeDefined();
-    expect(() =>
-      parseRespuestaConsulta(WITH_ERROR_DETAIL.replace(block!, block! + block!)),
-    ).toThrow("DatosPresentacion must appear once");
+    expect(unreadReason(WITH_ERROR_DETAIL.replace(block!, block! + block!))).toContain(
+      "DatosPresentacion must appear once",
+    );
   });
 
   it.each([
@@ -649,7 +676,7 @@ describe("parseRespuestaConsulta", () => {
     const leaf = `<${field}>${value}</${field}>`;
     const xml = WITH_ERROR_DETAIL.replace(leaf, leaf + leaf);
     expect(xml).not.toBe(WITH_ERROR_DETAIL);
-    expect(() => parseRespuestaConsulta(xml)).toThrow(
+    expect(unreadReason(xml)).toMatch(
       new RegExp(`^DatosPresentacion\\.${field} must appear once$`),
     );
   });
@@ -675,7 +702,7 @@ describe("parseRespuestaConsulta", () => {
     expect(registro?.DatosPresentacion).toBeUndefined();
   });
 
-  it("throws a well-formed error instead of returning NaN for a non-numeric CodigoErrorRegistro", () => {
+  it("gives a well-formed reason instead of returning NaN for a non-numeric CodigoErrorRegistro", () => {
     // Number("not-a-number") is NaN, and NaN silently satisfies the `number`
     // type — this field must fail loudly at the parse boundary instead of
     // handing the caller a poisoned value that happens to typecheck.
@@ -683,7 +710,7 @@ describe("parseRespuestaConsulta", () => {
       "<CodigoErrorRegistro>1180<",
       "<CodigoErrorRegistro>not-a-number<",
     );
-    expect(() => parseRespuestaConsulta(xml)).toThrow(/CodigoErrorRegistro.*not-a-number/);
+    expect(unreadReason(xml)).toMatch(/CodigoErrorRegistro.*not-a-number/);
   });
 
   it.each(["1180.0", "1e3"])(
@@ -693,7 +720,7 @@ describe("parseRespuestaConsulta", () => {
         "<CodigoErrorRegistro>1180<",
         `<CodigoErrorRegistro>${invalid}<`,
       );
-      expect(() => parseRespuestaConsulta(xml)).toThrow(/CodigoErrorRegistro must be an integer/);
+      expect(unreadReason(xml)).toMatch(/CodigoErrorRegistro must be an integer/);
     },
   );
 
@@ -702,7 +729,7 @@ describe("parseRespuestaConsulta", () => {
       "<CodigoErrorRegistro>1180<",
       "<CodigoErrorRegistro>9007199254740992<",
     );
-    expect(() => parseRespuestaConsulta(xml)).toThrow(/CodigoErrorRegistro must be a safe integer/);
+    expect(unreadReason(xml)).toMatch(/CodigoErrorRegistro must be a safe integer/);
   });
 
   it("rejects an error description beyond the response XSD's 500-code-point maximum", () => {
@@ -710,7 +737,7 @@ describe("parseRespuestaConsulta", () => {
       "<DescripcionErrorRegistro>Error de bloque.</DescripcionErrorRegistro>",
       `<DescripcionErrorRegistro>${"😀".repeat(501)}</DescripcionErrorRegistro>`,
     );
-    expect(() => parseRespuestaConsulta(xml)).toThrow(
+    expect(unreadReason(xml)).toContain(
       "DescripcionErrorRegistro must contain at most 500 characters",
     );
   });
@@ -732,9 +759,145 @@ describe("parseRespuestaConsulta", () => {
         `<${field}>${value}</${field}>`,
         `<${field}><x>${value}</x></${field}>`,
       );
-      expect(() => parseRespuestaConsulta(xml)).toThrow(`${field} must contain text`);
+      expect(unreadReason(xml)).toContain(`${field} must contain text`);
     },
   );
+
+  describe("a record that cannot be read", () => {
+    const record = (
+      serial: string,
+      { state = "Correcto", reference = "", extra = "" } = {},
+    ) => `<RegistroRespuestaConsultaFactuSistemaFacturacion>
+      <IDFactura><IDEmisorFactura>89890001K</IDEmisorFactura>
+        <NumSerieFactura>${serial}</NumSerieFactura>
+        <FechaExpedicionFactura>01-01-2024</FechaExpedicionFactura></IDFactura>
+      <DatosRegistroFacturacion>${reference}<Huella>AAA</Huella></DatosRegistroFacturacion>
+      <EstadoRegistro>
+        <TimestampUltimaModificacion>2024-06-15T08:45:12+02:00</TimestampUltimaModificacion>
+        <EstadoRegistro>${state}</EstadoRegistro>
+      </EstadoRegistro>${extra}
+    </RegistroRespuestaConsultaFactuSistemaFacturacion>`;
+    const reply = (records: string, page = PAGINATED) =>
+      page.replace(
+        /<RegistroRespuestaConsultaFactuSistemaFacturacion>[\s\S]*<\/RegistroRespuestaConsultaFactuSistemaFacturacion>/,
+        () => records,
+      );
+    const ref = (value: string) => `<RefExterna>${value}</RefExterna>`;
+
+    it("is listed with its reason, number and reference while the good ones are returned", () => {
+      const parsed = parseRespuestaConsulta(
+        reply(
+          record("1/G33") +
+            record("2/G33", { state: "Bloqueado", reference: ref("sale-2") }) +
+            record("3/G33"),
+        ),
+      );
+      expect(parsed.registros.map((r) => r.IDFactura.NumSerieFactura)).toEqual(["1/G33", "3/G33"]);
+      expect(parsed.registrosNoLeidos).toEqual([
+        {
+          motivo: "Unexpected consulta record state: Bloqueado",
+          NumSerieFactura: "2/G33",
+          RefExterna: "sale-2",
+        },
+      ]);
+    });
+
+    it("leaves the list empty when every record was read", () => {
+      expect(parseRespuestaConsulta(RESPONSE).registrosNoLeidos).toEqual([]);
+      expect(parseRespuestaConsulta(reply("")).registrosNoLeidos).toEqual([]);
+    });
+
+    it("still gives the next page's cursor when the page ends on it", () => {
+      const parsed = parseRespuestaConsulta(
+        reply(record("1/G33") + record("2/G33", { state: "Bloqueado" })),
+      );
+      expect(parsed.registros).toHaveLength(1);
+      expect(parsed.registrosNoLeidos).toHaveLength(1);
+      expect(parsed.IndicadorPaginacion).toBe("S");
+      expect(parsed.ClavePaginacion).toEqual({
+        IDEmisorFactura: "99999999R",
+        NumSerieFactura: "LAST/G99",
+        FechaExpedicionFactura: "31-12-2024",
+      });
+    });
+
+    it("keeps the number and reference it can read when another identity field is wrong", () => {
+      const bad = record("2/G33", { reference: ref("sale-2") }).replace("01-01-2024", "2024/01/01");
+      expect(parseRespuestaConsulta(reply(bad)).registrosNoLeidos).toEqual([
+        {
+          motivo: "IDFactura.FechaExpedicionFactura must be DD-MM-YYYY",
+          NumSerieFactura: "2/G33",
+          RefExterna: "sale-2",
+        },
+      ]);
+    });
+
+    it.each([
+      ["an empty record", "<RegistroRespuestaConsultaFactuSistemaFacturacion/>"],
+      [
+        "a text-only record",
+        "<RegistroRespuestaConsultaFactuSistemaFacturacion>x</RegistroRespuestaConsultaFactuSistemaFacturacion>",
+      ],
+      ["blank values", record(" ", { state: "Bloqueado", reference: ref(" ") })],
+      [
+        "a number over 60 characters and a repeated reference",
+        record("X".repeat(61), { state: "Bloqueado", reference: ref("a") + ref("b") }),
+      ],
+      [
+        "repeated identity and data blocks",
+        record("2/G33", {
+          extra: "<IDFactura/><DatosRegistroFacturacion/>",
+          reference: ref("sale-2"),
+        }),
+      ],
+    ])("omits a number and reference it cannot read: %s", (_name, bad) => {
+      const { registros, registrosNoLeidos } = parseRespuestaConsulta(reply(record("1/G33") + bad));
+      expect(registros).toHaveLength(1);
+      expect(registrosNoLeidos).toEqual([{ motivo: expect.any(String) }]);
+    });
+
+    it.each([
+      ["ResultadoConsulta", "ConDatos", "Unexpected consulta result"],
+      ["IndicadorPaginacion", "S", "Unexpected pagination indicator"],
+      ["IDEmisorFactura", "99999999R", "ClavePaginacion.IDEmisorFactura"],
+    ])("still refuses the whole reply when %s is wrong", (field, value, message) => {
+      const xml = reply(record("1/G33") + record("2/G33", { state: "Bloqueado" }));
+      const wrong = xml.replace(`<${field}>${value}</${field}>`, `<${field}>12345678</${field}>`);
+      expect(wrong).not.toBe(xml);
+      expect(() => parseRespuestaConsulta(wrong)).toThrow(message);
+    });
+
+    it("shortens a reason that repeats a long value from AEAT", () => {
+      const xml = reply(record("1/G33", { state: "😀".repeat(500) }));
+      const start = "Unexpected consulta record state: ";
+      expect(parseRespuestaConsulta(xml).registrosNoLeidos[0]?.motivo).toBe(
+        start + "😀".repeat(200 - start.length),
+      );
+    });
+
+    it.each([
+      ["inside a record", "<Huella>AAA</Huella></DatosRegistroFacturacion>"],
+      ["between two records", "</RegistroRespuestaConsultaFactuSistemaFacturacion>"],
+    ])("refuses a whole reply cut off %s", (_name, lastText) => {
+      const xml = reply(record("1/G33") + record("2/G33") + record("3/G33"), RESPONSE);
+      const second = xml.indexOf("2/G33");
+      const cut = xml.slice(0, xml.indexOf(lastText, second) + lastText.length);
+      expect(cut).not.toContain("3/G33");
+      expect(() => parseRespuestaConsulta(cut)).toThrow(/^Invalid '\[\s+"soapenv:Envelope"/);
+    });
+
+    it("refuses a whole reply whose tags do not match", () => {
+      const xml = reply(record("1/G33") + record("2/G33"));
+      const broken = xml.replace("</DatosRegistroFacturacion>", "</DatosRegistro>");
+      expect(() => parseRespuestaConsulta(broken)).toThrow("DatosRegistro");
+    });
+
+    it("makes the list a required part of the reply's type", () => {
+      expectTypeOf<RespuestaConsulta>()
+        .toHaveProperty("registrosNoLeidos")
+        .toEqualTypeOf<RegistroNoLeido[]>();
+    });
+  });
 
   it("rejects more than 10,000 returned records", () => {
     const block = RESPONSE.match(

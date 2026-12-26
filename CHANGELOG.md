@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+- Breaking: One record that cannot be read in AEAT's lookup reply, for example one with a state the
+  library does not know, no longer makes `client.consultar` and `parseRespuestaConsulta` throw. The
+  records that can be read are returned in `registros` as before. Each one that cannot is listed in
+  the new required field `RespuestaConsulta.registrosNoLeidos` (type `RegistroNoLeido`), with the
+  reason and, where they can be read, its number and `RefExterna`. **Check `registrosNoLeidos` on
+  every page:** `registros` alone no longer shows that a reply was read in full, so a record missing
+  from it may still be held by AEAT. A reply whose envelope, result or page marker cannot be read
+  still throws, and so now does every lookup reply that is cut off or is not well-formed XML; some
+  of those were read as complete before. Code that builds a `RespuestaConsulta` itself, such as a
+  test double, must add the field.
 - Require fast-xml-parser 5.12.1 or later. Earlier versions fall in the vulnerable ranges of two
   security advisories: GHSA-474x-hrwr-fgx4 (slow scanning of unterminated stop-node tags, fixed
   in 5.12.0) and GHSA-7cfw-w2rf-f3jc (slow attribute scanning in its XML validator, fixed in

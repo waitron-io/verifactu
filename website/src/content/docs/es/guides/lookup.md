@@ -42,25 +42,46 @@ filtrar por:
 Añade `DatosAdicionalesRespuesta` si también quieres el nombre del emisor o los datos del software
 en cada resultado. La AEAT avisa de que esto hace más lenta la consulta.
 
+## Comprueba si hay registros que no se pudieron leer
+
+Si la biblioteca no puede leer un registro de la respuesta de la AEAT, por ejemplo porque tiene un
+estado que la biblioteca no conoce, recibes igualmente los demás en `registros`. El registro no leído
+aparece en `registrosNoLeidos`, con la causa en `motivo` y, cuando se pueden leer, su
+`NumSerieFactura` y tu `RefExterna`:
+
+```ts
+for (const unread of result.registrosNoLeidos) {
+  console.warn(unread.motivo, unread.NumSerieFactura, unread.RefExterna);
+}
+```
+
+Comprueba esta lista en cada página. Mientras contenga algo, un registro que no encuentres en
+`registros` puede estar en la AEAT. Si una entrada no tiene número ni referencia, puede ser
+cualquiera de los registros que consultaste. Una respuesta cortada, o cuyo sobre, resultado o marca
+de página no se pueda leer, lanza un error.
+
 ## Obtén todas las páginas
 
 Un mes puede devolver más registros de los que caben en una respuesta. Cuando `IndicadorPaginacion`
 es `"S"`, pasa la `ClavePaginacion` de la respuesta en tu siguiente consulta:
 
 ```ts
-import type { RegistroConsultado } from "@waitron/verifactu";
+import type { RegistroConsultado, RegistroNoLeido } from "@waitron/verifactu";
 
 const month = { Ejercicio: "2026", Periodo: "07" };
 const all: RegistroConsultado[] = [];
+const unread: RegistroNoLeido[] = [];
 let page = await client.consultar(cabecera, month);
 all.push(...page.registros);
+unread.push(...page.registrosNoLeidos);
 
 while (page.IndicadorPaginacion === "S") {
   page = await client.consultar(cabecera, { ...month, ClavePaginacion: page.ClavePaginacion });
   all.push(...page.registros);
+  unread.push(...page.registrosNoLeidos);
 }
 
-console.log(all.length); // 1
+console.log(all.length, unread.length); // 1 0
 ```
 
 ## Facturas emitidas a tu nombre

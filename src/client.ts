@@ -25,6 +25,10 @@ export interface ClientOptions {
 
 export interface VerifactuClient {
   submit(cabecera: Cabecera, registros: EnvioRegistro[]): Promise<RespuestaSuministro>;
+  /**
+   * Asks AEAT what it holds, one page at a time. Check the reply's `registrosNoLeidos` as well as
+   * `registros`: a record listed there was returned by AEAT but could not be read.
+   */
   consultar(cabecera: CabeceraConsulta, filtro: ConsultaFiltro): Promise<RespuestaConsulta>;
 }
 

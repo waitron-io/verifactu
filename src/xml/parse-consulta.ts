@@ -77,6 +77,17 @@ export interface RegistroConsultado {
   DatosPresentacion?: DatosPresentacionConsulta;
 }
 
+/**
+ * A record in AEAT's reply that this library could not read. `motivo` says why. The number and
+ * reference are each present only when they could be read on their own; with neither, this may be
+ * any record the lookup covers.
+ */
+export interface RegistroNoLeido {
+  motivo: string;
+  NumSerieFactura?: string;
+  RefExterna?: string;
+}
+
 export interface RespuestaConsulta {
   ResultadoConsulta: "ConDatos" | "SinDatos";
   IndicadorPaginacion: "S" | "N";
@@ -86,7 +97,16 @@ export interface RespuestaConsulta {
    * records per page and ordered by presentation date, not invoice date.
    */
   ClavePaginacion?: IDFactura;
+  /**
+   * The records that could be read. A record missing here is only missing from AEAT's page when
+   * `registrosNoLeidos` is empty.
+   */
   registros: RegistroConsultado[];
+  /**
+   * The records AEAT returned on this page that could not be read, empty when every one was.
+   * Check it on every page before treating `registros` as all that AEAT returned.
+   */
+  registrosNoLeidos: RegistroNoLeido[];
 }
 
 // The raw shape fast-xml-parser hands back. Leaf values stay strings —
@@ -259,9 +279,30 @@ function parseRegistroConsultado(raw: RawRegistroConsultado): RegistroConsultado
   };
 }
 
-/** Parses a `RespuestaConsultaFactuSistemaFacturacion` SOAP response into a plain object. */
+function registroNoLeidoOf(raw: RawRegistroConsultado, error: unknown): RegistroNoLeido {
+  const number = (raw.IDFactura as Partial<IDFactura> | undefined)?.NumSerieFactura;
+  const reference = (raw.DatosRegistroFacturacion as { RefExterna?: unknown } | undefined)
+    ?.RefExterna;
+  return {
+    // The message can repeat AEAT's own text, which may be of any length.
+    motivo: Array.from((error as Error).message)
+      .slice(0, 200)
+      .join(""),
+    ...(typeof number === "string" &&
+      number.trim().length > 0 &&
+      isValidConsultaNumSerieFactura(number) && { NumSerieFactura: number }),
+    ...(typeof reference === "string" && reference.trim().length > 0 && { RefExterna: reference }),
+  };
+}
+
+/**
+ * Parses a `RespuestaConsultaFactuSistemaFacturacion` SOAP response into a plain object. Throws when
+ * the XML is cut off or malformed, or the envelope, result or pagination cannot be read; a single record that cannot be read is listed
+ * in `registrosNoLeidos` instead.
+ */
 export function parseRespuestaConsulta(xml: string): RespuestaConsulta {
-  const parsed = parser.parse(xml) as RawEnvelope;
+  // Without the check (`true`), a reply cut off part-way would be read as a shorter complete one.
+  const parsed = parser.parse(xml, true) as RawEnvelope;
   const body = parsed.Envelope?.Body?.RespuestaConsultaFactuSistemaFacturacion;
   if (!body) {
     throw new Error("Response does not contain a RespuestaConsultaFactuSistemaFacturacion body");
@@ -276,12 +317,22 @@ export function parseRespuestaConsulta(xml: string): RespuestaConsulta {
   if (rawRecords.length > 10_000) {
     throw new Error("Consulta response may contain at most 10000 records");
   }
+  const registros: RegistroConsultado[] = [];
+  const registrosNoLeidos: RegistroNoLeido[] = [];
+  for (const raw of rawRecords) {
+    try {
+      registros.push(parseRegistroConsultado(raw));
+    } catch (error) {
+      registrosNoLeidos.push(registroNoLeidoOf(raw, error));
+    }
+  }
   return {
     ResultadoConsulta: resultadoConsulta,
     IndicadorPaginacion: indicadorPaginacion,
     // A final page needs no cursor; ignore an unexpected optional block rather than losing its records.
     ClavePaginacion:
       indicadorPaginacion === "S" ? invoiceIdentityOf(rawCursor, "ClavePaginacion") : undefined,
-    registros: rawRecords.map(parseRegistroConsultado),
+    registros,
+    registrosNoLeidos,
   };
 }

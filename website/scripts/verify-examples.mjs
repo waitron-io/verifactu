@@ -109,6 +109,7 @@ const result = await client.consultar(cabecera, {
   FechaExpedicionFactura: first.IDFactura.FechaExpedicionFactura,
 });
 assert.equal(result.registros[0].DatosRegistroFacturacion.Huella, first.Huella);
+assert.deepEqual(result.registrosNoLeidos, []);
 
 const cancellation = buildAnulacionRecord({
   IDEmisorFacturaAnulada: first.IDFactura.IDEmisorFactura,

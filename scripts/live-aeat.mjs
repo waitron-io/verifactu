@@ -61,6 +61,10 @@ export function assertConsultation(result) {
   if (result.ResultadoConsulta === "SinDatos" && result.registros.length !== 0) {
     throw new Error("AEAT returned records with a SinDatos result");
   }
+  if (result.registrosNoLeidos?.length > 0) {
+    const reasons = result.registrosNoLeidos.map(({ motivo }) => motivo).join("; ");
+    throw new Error(`AEAT returned records that could not be read: ${reasons}`);
+  }
 }
 
 function recordSerial(record) {

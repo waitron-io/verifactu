@@ -2632,6 +2632,16 @@ test("a real consulta may return no records but must have valid response fields"
     () => assertConsultation({ ResultadoConsulta: "ConDatos", IndicadorPaginacion: "N" }),
     /records array/,
   );
+  assert.throws(
+    () =>
+      assertConsultation({
+        ResultadoConsulta: "ConDatos",
+        IndicadorPaginacion: "N",
+        registros: [{}],
+        registrosNoLeidos: [{ motivo: "Unexpected consulta record state: X" }],
+      }),
+    /could not be read: Unexpected consulta record state: X/,
+  );
 });
 
 test("a rejected alta fails the live check", () => {

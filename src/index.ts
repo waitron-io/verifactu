@@ -56,6 +56,7 @@ export type {
   DatosPresentacionConsulta,
   EstadoRegistroConsulta,
   RegistroConsultado,
+  RegistroNoLeido,
   RespuestaConsulta,
 } from "./xml/parse-consulta.js";
 export type { ClientOptions, VerifactuClient, TransportErrorKind } from "./client.js";
