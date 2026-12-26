@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.4.0 — 2026-12-26
+
 - Breaking: One record that cannot be read in AEAT's lookup reply, for example one with a state the
   library does not know, no longer makes `client.consultar` and `parseRespuestaConsulta` throw. The
   records that can be read are returned in `registros` as before. Each one that cannot is listed in
