@@ -57,8 +57,8 @@ for (const unread of result.registrosNoLeidos) {
 
 Comprueba esta lista en cada página. Mientras contenga algo, un registro que no encuentres en
 `registros` puede estar en la AEAT. Si una entrada no tiene número ni referencia, puede ser
-cualquiera de los registros que consultaste. Una respuesta cuyo sobre, resultado o marca de página
-no se pueda leer sigue lanzando un error.
+cualquiera de los registros que consultaste. Una respuesta cortada, o cuyo sobre, resultado o marca
+de página no se pueda leer, lanza un error.
 
 ## Obtén todas las páginas
 

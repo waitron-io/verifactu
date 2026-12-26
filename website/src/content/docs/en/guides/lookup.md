@@ -55,7 +55,8 @@ for (const unread of result.registrosNoLeidos) {
 
 Check this list on every page. While it has anything in it, a record you don't find in `registros`
 may still be at AEAT. If an entry has no number and no reference, it could be any of the records you
-asked about. A reply whose envelope, result or page marker can't be read still throws an error.
+asked about. A reply that is cut off, or whose envelope, result or page marker can't be read, throws
+an error.
 
 ## Get every page
 

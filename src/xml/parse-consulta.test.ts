@@ -196,6 +196,27 @@ describe("parseRespuestaConsulta", () => {
     });
   });
 
+  // The envelope AEAT's test service sends: an empty header, a Body attribute and line breaks.
+  it("reads a complete reply with every form of well-formed XML", () => {
+    const body = SCHEMA_SHAPED.match(/<soap:Body>[\s\S]*<\/soap:Body>/)![0]
+      .replace("<soap:Body>", '<soap:Body Id="Body">')
+      .replace(
+        "<rc:Huella>ABC</rc:Huella>",
+        "<!-- note --><rc:Huella><![CDATA[A<B&C]]></rc:Huella>",
+      )
+      .replace("<rc:TipoHuella>01</rc:TipoHuella>", "<rc:RefExterna>a &amp; b</rc:RefExterna>");
+    const xml =
+      '\uFEFF<?xml version="1.0" encoding="UTF-8"?>\n<!-- note -->\n' +
+      SCHEMA_SHAPED.match(/<soap:Envelope[^>]*>/)![0] +
+      `\n<soap:Header></soap:Header>\n${body}\n</soap:Envelope>\n`;
+    const parsed = parseRespuestaConsulta(xml);
+    expect(parsed.registrosNoLeidos).toEqual([]);
+    expect(parsed.registros[0]?.DatosRegistroFacturacion).toMatchObject({
+      Huella: "A<B&C",
+      RefExterna: "a & b",
+    });
+  });
+
   it("uses the official masculine consulta-state values", () => {
     expectTypeOf<EstadoRegistroConsulta>().toEqualTypeOf<
       "Correcto" | "AceptadoConErrores" | "Anulado"
@@ -844,6 +865,31 @@ describe("parseRespuestaConsulta", () => {
       const wrong = xml.replace(`<${field}>${value}</${field}>`, `<${field}>12345678</${field}>`);
       expect(wrong).not.toBe(xml);
       expect(() => parseRespuestaConsulta(wrong)).toThrow(message);
+    });
+
+    it("shortens a reason that repeats a long value from AEAT", () => {
+      const xml = reply(record("1/G33", { state: "😀".repeat(500) }));
+      const start = "Unexpected consulta record state: ";
+      expect(parseRespuestaConsulta(xml).registrosNoLeidos[0]?.motivo).toBe(
+        start + "😀".repeat(200 - start.length),
+      );
+    });
+
+    it.each([
+      ["inside a record", "<Huella>AAA</Huella></DatosRegistroFacturacion>"],
+      ["between two records", "</RegistroRespuestaConsultaFactuSistemaFacturacion>"],
+    ])("refuses a whole reply cut off %s", (_name, lastText) => {
+      const xml = reply(record("1/G33") + record("2/G33") + record("3/G33"), RESPONSE);
+      const second = xml.indexOf("2/G33");
+      const cut = xml.slice(0, xml.indexOf(lastText, second) + lastText.length);
+      expect(cut).not.toContain("3/G33");
+      expect(() => parseRespuestaConsulta(cut)).toThrow(/^Invalid '\[\s+"soapenv:Envelope"/);
+    });
+
+    it("refuses a whole reply whose tags do not match", () => {
+      const xml = reply(record("1/G33") + record("2/G33"));
+      const broken = xml.replace("</DatosRegistroFacturacion>", "</DatosRegistro>");
+      expect(() => parseRespuestaConsulta(broken)).toThrow("DatosRegistro");
     });
 
     it("makes the list a required part of the reply's type", () => {

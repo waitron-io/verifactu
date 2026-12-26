@@ -284,7 +284,10 @@ function registroNoLeidoOf(raw: RawRegistroConsultado, error: unknown): Registro
   const reference = (raw.DatosRegistroFacturacion as { RefExterna?: unknown } | undefined)
     ?.RefExterna;
   return {
-    motivo: (error as Error).message,
+    // The message can repeat AEAT's own text, which may be of any length.
+    motivo: Array.from((error as Error).message)
+      .slice(0, 200)
+      .join(""),
     ...(typeof number === "string" &&
       number.trim().length > 0 &&
       isValidConsultaNumSerieFactura(number) && { NumSerieFactura: number }),
@@ -294,11 +297,12 @@ function registroNoLeidoOf(raw: RawRegistroConsultado, error: unknown): Registro
 
 /**
  * Parses a `RespuestaConsultaFactuSistemaFacturacion` SOAP response into a plain object. Throws when
- * the envelope, result or pagination cannot be read; a single record that cannot be read is listed
+ * the XML is cut off or malformed, or the envelope, result or pagination cannot be read; a single record that cannot be read is listed
  * in `registrosNoLeidos` instead.
  */
 export function parseRespuestaConsulta(xml: string): RespuestaConsulta {
-  const parsed = parser.parse(xml) as RawEnvelope;
+  // Without the check (`true`), a reply cut off part-way would be read as a shorter complete one.
+  const parsed = parser.parse(xml, true) as RawEnvelope;
   const body = parsed.Envelope?.Body?.RespuestaConsultaFactuSistemaFacturacion;
   if (!body) {
     throw new Error("Response does not contain a RespuestaConsultaFactuSistemaFacturacion body");
