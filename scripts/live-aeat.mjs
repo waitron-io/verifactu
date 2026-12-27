@@ -4874,7 +4874,7 @@ async function submitSuccessorStages(
     const expected =
       prerequisite === undefined ||
       (answered(first) &&
-        first.EstadoRegistro === prerequisite.state &&
+        [prerequisite.state].flat().includes(first.EstadoRegistro) &&
         (prerequisite.code === undefined ||
           String(first.CodigoErrorRegistro) === String(prerequisite.code)) &&
         (prerequisite.state !== "Correcto" || response.EstadoEnvio === "Correcto"));
@@ -4967,6 +4967,99 @@ export function submitHeldCancellationSuccessorProbe(
     waitForSubmission,
     prepareChain,
   );
+}
+
+const RECEIPT_25_AT_TEN = [["10.00", "22.73", "2.27"]];
+const RECEIPT_5_AT_TEN = [["10.00", "4.55", "0.45"]];
+const SECOND_CANCELLATION_STAGES = {
+  caseKIssue: { box: 1, lines: RECEIPT_25_AT_TEN, says: "receipt of 25.00", accepted: true },
+  caseKFirstCancellation: { box: 1, says: "first cancellation of the 25.00", accepted: true },
+  caseKSecondCancellation: { box: 2, says: "second cancellation of the 25.00" },
+  caseKLater: { box: 2, lines: RECEIPT_5_AT_TEN, says: "later receipt of 5.00" },
+  caseLIssue: { box: 1, lines: RECEIPT_25_AT_TEN, says: "receipt of 25.00", accepted: true },
+  caseLFirstCancellation: { box: 2, says: "first cancellation of the 25.00", accepted: true },
+  caseLSecondCancellation: { box: 1, says: "second cancellation of the 25.00" },
+  caseLLater: { box: 1, lines: RECEIPT_5_AT_TEN, says: "later receipt of 5.00" },
+};
+
+function secondCancellationRecord(options, stage, now, records) {
+  const { box, lines } = SECOND_CANCELLATION_STAGES[stage];
+  const letter = stage[4];
+  const base = buildTestRecord({ ...options, now });
+  const installation = `CI-SC-${options.runId}-${letter}${box}`;
+  const reference = `CI-SC-${options.runId}-${stage.slice(4)}`;
+  const last = Object.values(records).findLast(
+    (record) => record.SistemaInformatico.NumeroInstalacion === installation,
+  );
+  const previous = last && { IDFactura: successorRecordKey(last), Huella: last.Huella };
+  if (lines) {
+    return chainedProbeRecord(base, {
+      serial: `${base.IDFactura.NumSerieFactura.replace("CI/", "CI-SC/")}-${letter}${stage.endsWith("Issue") ? 1 : 2}`,
+      issueDate: madridDayFrom(now, 0),
+      reference,
+      type: "F2",
+      description: `Second cancellation: case ${letter} ${stage.slice(5)}`,
+      lines,
+      previous,
+      generatedAt: now,
+      installation,
+    });
+  }
+  const issued = records[`case${letter}Issue`];
+  const body = {
+    ...buildTestCancellation({
+      record: issued,
+      issuedAt: new Date(issued.FechaHoraHusoGenRegistro),
+      now,
+    }),
+    RefExterna: reference,
+    Encadenamiento: previous
+      ? { RegistroAnterior: { ...previous.IDFactura, Huella: previous.Huella } }
+      : { PrimerRegistro: "S" },
+    SistemaInformatico: { ...base.SistemaInformatico, NumeroInstalacion: installation },
+  };
+  const record = { ...body, Huella: computeHuella(body) };
+  assertValid(record, { now });
+  return record;
+}
+
+// A refused second cancellation is an answer, so the later receipt still follows it.
+async function submitSecondCancellationProbe(client, cabecera, options, report, reportConsulta) {
+  const records = {};
+  const stages = Object.keys(SECOND_CANCELLATION_STAGES);
+  const evidence = await submitSuccessorStages(
+    client,
+    cabecera,
+    stages.map((stage) => [
+      stage,
+      () => (records[stage] ? [records[stage]] : []),
+      SECOND_CANCELLATION_STAGES[stage].accepted
+        ? { state: ["Correcto", "AceptadoConErrores"] }
+        : undefined,
+      false,
+      stage,
+    ]),
+    report,
+    waitForNextSubmission,
+    (stage) => {
+      records[stage] = secondCancellationRecord(options, stage, new Date(), records);
+    },
+  );
+  evidence.consulta = {};
+  for (const [stage, record] of Object.entries(records)) {
+    if (!SECOND_CANCELLATION_STAGES[stage].lines) continue;
+    const refused = evidence[stage].lines?.[0].EstadoRegistro === "Incorrecto";
+    const entry = await lookupSentRecord(
+      client,
+      issuerConsultaHeader(cabecera.ObligadoEmision),
+      record,
+    );
+    delete entry.matchesExpectation;
+    evidence.consulta[stage] = entry;
+    if (refused || entry.EstadoRegistro === undefined) evidence.incomplete = true;
+    reportConsulta(stage, entry);
+  }
+  return evidence;
 }
 
 export function buildFreshInstallationProbeRecords(options) {
@@ -6364,6 +6457,7 @@ async function main() {
       "difference-date",
       "difference-date-2",
       "difference-date-2-lookup",
+      "second-cancellation",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -6917,6 +7011,40 @@ async function main() {
       },
     );
     if (!clear) process.exitCode = 1;
+    return;
+  }
+
+  if (mode === "second-cancellation") {
+    process.stdout.write(
+      'AEAT second-cancellation question: what does AEAT answer to a second cancellation (RegistroAnulacion) of one receipt, sent from another box? Two cases, eight records, one per request, all dated today; each box is its own installation with its own chain. (K) box 1 issues a receipt of 25.00 and cancels it, box 2 cancels the same receipt, then box 2 issues a receipt of 5.00 chained onto that second cancellation. (L) box 1 issues a receipt of 25.00, box 2 cancels it, box 1 cancels it too, then box 1 issues a receipt of 5.00 chained onto its own cancellation. The second cancellation is an ordinary one, without SinRegistroPrevio or RechazoPrevio. Its answer is the finding: a refusal does not fail the run, and the 5.00 is still sent. Read EstadoRegistro, CodigoErrorRegistro, DescripcionErrorRegistro and RegistroDuplicado in each "result" line. The run stops and exits 1 when a receipt of 25.00 or a first cancellation is not accepted, or an answer is unclear; it also exits 1 when a receipt of 5.00 is refused or a lookup does not find a receipt. The four receipts are looked up at the end. Test service only; results do not establish production behaviour.\n',
+    );
+    const parties = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+    };
+    const print = (label, value) =>
+      process.stdout.write(
+        `AEAT ${mode} ${label}: ${outageFlagEvidenceJson(value, Object.values(parties))}\n`,
+      );
+    const evidence = await submitSecondCancellationProbe(
+      client,
+      cabecera,
+      { ...parties, runId },
+      (stage, { lines, ...answer }) => {
+        const { box, says } = SECOND_CANCELLATION_STAGES[stage];
+        print(`${stage} result`, { case: stage[4], box, record: says, ...answer, ...lines?.[0] });
+        print(`${stage} exchange`, { request: lastRawRequest, reply: lastRawReply });
+        lastRawRequest = undefined;
+        lastRawReply = undefined;
+      },
+      (stage, entry) => print(`${stage} lookup`, entry),
+    );
+    print("complete", evidence);
+    if (evidence.incomplete) process.exitCode = 1;
     return;
   }
 

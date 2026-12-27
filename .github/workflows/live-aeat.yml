@@ -54,6 +54,7 @@ on:
           - difference-date
           - difference-date-2
           - difference-date-2-lookup
+          - second-cancellation
         default: consult
         required: true
       cases:

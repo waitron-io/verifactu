@@ -4922,6 +4922,219 @@ test("difference-date-2-lookup refuses a run id without its date", () => {
   assert.deepEqual(requests, []);
 });
 
+function runSecondCancellation(spoiled = []) {
+  const target = new URL("./live-aeat.mjs", import.meta.url).href;
+  const preload = `
+    import assert from "node:assert/strict";
+    import https from "node:https";
+    import { syncBuiltinESMExports } from "node:module";
+    import { EventEmitter } from "node:events";
+    import { fileURLToPath } from "node:url";
+    import { createFakeAeat } from ${JSON.stringify(new URL("../dist/testing/fake-aeat.js", import.meta.url).href)};
+    const spoiled = ${JSON.stringify(spoiled)};
+    const RealDate = Date;
+    const realTimeout = setTimeout;
+    let clock = RealDate.parse("2026-12-28T10:00:00Z");
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [clock])); }
+      static now() { return clock; }
+    };
+    globalThis.setTimeout = (callback, milliseconds, ...args) => {
+      clock += milliseconds;
+      return realTimeout(callback, 0, ...args);
+    };
+    const fake = createFakeAeat({ serverNow: new RealDate(clock), tiempoEsperaInicial: 60 });
+    https.request = (url, options, callback) => {
+      assert.equal(new URL(url).hostname, "prewww1.aeat.es");
+      const req = new EventEmitter();
+      req.destroy = (error) => req.emit("error", error);
+      req.end = (body) => {
+        Promise.resolve().then(async () => {
+          fake.setServerNow(new RealDate(clock));
+          let xml = await (await fake.fetch(url, { method: "POST", body })).text();
+          for (const { ref, from, to } of spoiled) {
+            if (body.includes("-" + ref + "</sf:RefExterna>")) {
+              assert.ok(xml.includes(from));
+              xml = xml.replaceAll(from, to);
+            }
+          }
+          const incoming = new EventEmitter();
+          incoming.statusCode = 200;
+          callback(incoming);
+          incoming.emit("data", Buffer.from(xml));
+          incoming.emit("end");
+        }).catch((error) => req.emit("error", error));
+      };
+      return req;
+    };
+    syncBuiltinESMExports();
+    process.argv = [process.execPath, fileURLToPath(${JSON.stringify(target)}), "second-cancellation"];
+    await import(${JSON.stringify(target)});
+  `;
+  const run = spawnSync(process.execPath, ["--input-type=module", "--eval", preload], {
+    encoding: "utf8",
+    timeout: 30_000,
+    env: {
+      PATH: process.env.PATH,
+      AEAT_TEST_NIF: decimalOptions.nif,
+      AEAT_TEST_NAME: "Synthetic Issuer",
+      AEAT_TEST_SYSTEM_NIF: "B12345674",
+      AEAT_TEST_SYSTEM_NAME: "Synthetic Software",
+      AEAT_TEST_RECIPIENT_NIF: decimalOptions.recipientNif,
+      AEAT_TEST_RECIPIENT_NAME: "Synthetic Recipient",
+      AEAT_TEST_CERT_KIND: "personal",
+      AEAT_TEST_P12_BASE64: Buffer.from("synthetic").toString("base64"),
+      AEAT_TEST_P12_PASSWORD: "synthetic",
+      GITHUB_RUN_ID: "1",
+    },
+  });
+  assert.equal(run.error, undefined);
+  for (const identity of [
+    decimalOptions.nif,
+    "B12345674",
+    "Synthetic Issuer",
+    "Synthetic Software",
+  ]) {
+    assert.equal(run.stdout.includes(identity), false, identity);
+  }
+  const printed = (kind) =>
+    Object.fromEntries(
+      [...run.stdout.matchAll(/^AEAT second-cancellation (case\w+) (\w+): (.*)$/gm)]
+        .filter((match) => match[2] === kind)
+        .map((match) => [match[1], JSON.parse(match[3])]),
+    );
+  return {
+    run,
+    results: printed("result"),
+    exchanges: printed("exchange"),
+    lookups: printed("lookup"),
+  };
+}
+
+const refusedCancellation = (ref, code, duplicate = "") => [
+  { ref, from: "<sfR:EstadoEnvio>Correcto<", to: "<sfR:EstadoEnvio>Incorrecto<" },
+  {
+    ref,
+    from: "<sfR:EstadoRegistro>Correcto</sfR:EstadoRegistro>",
+    to: `<sfR:EstadoRegistro>Incorrecto</sfR:EstadoRegistro><sfR:CodigoErrorRegistro>${code}</sfR:CodigoErrorRegistro><sfR:DescripcionErrorRegistro>invented refusal</sfR:DescripcionErrorRegistro>${duplicate}`,
+  },
+];
+
+test("second-cancellation has two boxes cancel one receipt, in both orders", () => {
+  const { run, results, exchanges, lookups } = runSecondCancellation();
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const sent = Object.entries(exchanges).map(([stage, { request }]) => {
+    const [entry] = parseEnvio(request.replaceAll("[identity]", decimalOptions.nif)).registros;
+    const record = entry.RegistroAlta ?? entry.RegistroAnulacion;
+    const serial = record.IDFactura.NumSerieFactura ?? record.IDFactura.NumSerieFacturaAnulada;
+    assert.equal(record.SinRegistroPrevio, undefined);
+    assert.equal(record.RechazoPrevio, undefined);
+    assert.equal(record.Huella, results[stage].HuellaEnviada);
+    return [
+      stage,
+      entry.RegistroAlta ? record.TipoFactura + " " + record.ImporteTotal : "cancels",
+      serial,
+      record.SistemaInformatico.NumeroInstalacion,
+      Object.keys(results).find(
+        (each) => results[each].HuellaEnviada === record.Encadenamiento.RegistroAnterior?.Huella,
+      ) ?? "first",
+    ];
+  });
+  assert.deepEqual(sent, [
+    ["caseKIssue", "F2 25.00", "CI-SC/20261228/1-K1", "CI-SC-1-K1", "first"],
+    ["caseKFirstCancellation", "cancels", "CI-SC/20261228/1-K1", "CI-SC-1-K1", "caseKIssue"],
+    ["caseKSecondCancellation", "cancels", "CI-SC/20261228/1-K1", "CI-SC-1-K2", "first"],
+    ["caseKLater", "F2 5.00", "CI-SC/20261228/1-K2", "CI-SC-1-K2", "caseKSecondCancellation"],
+    ["caseLIssue", "F2 25.00", "CI-SC/20261228/1-L1", "CI-SC-1-L1", "first"],
+    ["caseLFirstCancellation", "cancels", "CI-SC/20261228/1-L1", "CI-SC-1-L2", "first"],
+    ["caseLSecondCancellation", "cancels", "CI-SC/20261228/1-L1", "CI-SC-1-L1", "caseLIssue"],
+    ["caseLLater", "F2 5.00", "CI-SC/20261228/1-L2", "CI-SC-1-L1", "caseLSecondCancellation"],
+  ]);
+  assert.deepEqual(
+    Object.values(results).map((result) => [result.case, result.box, result.EstadoRegistro]),
+    [1, 1, 2, 2, 1, 2, 1, 1].map((box, i) => [i < 4 ? "K" : "L", box, "Correcto"]),
+  );
+  assert.deepEqual(
+    Object.entries(lookups).map(([stage, { EstadoRegistro }]) => [stage, EstadoRegistro]),
+    [
+      ["caseKIssue", "Anulado"],
+      ["caseKLater", "Correcto"],
+      ["caseLIssue", "Anulado"],
+      ["caseLLater", "Correcto"],
+    ],
+  );
+});
+
+test("second-cancellation reports a refused second cancellation and still sends the later receipt", () => {
+  const { run, results } = runSecondCancellation(
+    ["K", "L"].flatMap((letter) =>
+      refusedCancellation(
+        letter + "SecondCancellation",
+        3001,
+        "<sfR:RegistroDuplicado><sf:IdPeticionRegistroDuplicado>PET-1</sf:IdPeticionRegistroDuplicado><sf:EstadoRegistroDuplicado>Anulada</sf:EstadoRegistroDuplicado></sfR:RegistroDuplicado>",
+      ),
+    ),
+  );
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  for (const letter of ["K", "L"]) {
+    const refused = results["case" + letter + "SecondCancellation"];
+    assert.equal(refused.EstadoRegistro, "Incorrecto");
+    assert.equal(refused.CodigoErrorRegistro, 3001);
+    assert.equal(refused.DescripcionErrorRegistro, "invented refusal");
+    assert.equal(refused.RegistroDuplicado.EstadoRegistroDuplicado, "Anulada");
+    const later = results["case" + letter + "Later"];
+    assert.equal(later.EstadoRegistro, "Correcto");
+    assert.equal(later.RegistroAnterior.Huella, refused.HuellaEnviada);
+  }
+});
+
+test("second-cancellation stops and fails when a first cancellation is refused", () => {
+  const { run, results, lookups } = runSecondCancellation(
+    refusedCancellation("KFirstCancellation", 3002),
+  );
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.deepEqual(Object.keys(results), ["caseKIssue", "caseKFirstCancellation"]);
+  assert.equal(results.caseKFirstCancellation.CodigoErrorRegistro, 3002);
+  assert.deepEqual(Object.keys(lookups), ["caseKIssue"]);
+});
+
+test("second-cancellation carries on when a first cancellation is accepted with a warning", () => {
+  const { run, results } = runSecondCancellation([
+    {
+      ref: "LFirstCancellation",
+      from: "<sfR:EstadoEnvio>Correcto<",
+      to: "<sfR:EstadoEnvio>ParcialmenteCorrecto<",
+    },
+    {
+      ref: "LFirstCancellation",
+      from: "<sfR:EstadoRegistro>Correcto<",
+      to: "<sfR:EstadoRegistro>AceptadoConErrores<",
+    },
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.equal(results.caseLFirstCancellation.EstadoRegistro, "AceptadoConErrores");
+  assert.equal(results.caseLLater.EstadoRegistro, "Correcto");
+});
+
+test("second-cancellation fails when a later receipt is refused, after sending the other case", () => {
+  const { run, results } = runSecondCancellation(refusedCancellation("KLater", 1100));
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.equal(results.caseKLater.EstadoRegistro, "Incorrecto");
+  assert.equal(results.caseLLater.EstadoRegistro, "Correcto");
+});
+
+test("second-cancellation fails when the second cancellation's answer is unclear", () => {
+  const { run, results } = runSecondCancellation([
+    {
+      ref: "KSecondCancellation",
+      from: "<sfR:EstadoRegistro>Correcto</sfR:EstadoRegistro>",
+      to: "",
+    },
+  ]);
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.equal(Object.keys(results).at(-1), "caseKSecondCancellation");
+});
+
 async function runFourBehaviourProbe(
   adjust = () => {},
   failWait = false,
