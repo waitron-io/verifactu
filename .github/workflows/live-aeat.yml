@@ -57,10 +57,11 @@ on:
           - second-cancellation
           - resend-refused
           - replace-refused
+          - resend-unchanged
         default: consult
         required: true
       cases:
-        description: Cases to run. full-invoice-changes takes all, part-a or b6; resend-refused takes all, a, b, c or d; replace-refused takes all, a, b or c
+        description: Cases to run. full-invoice-changes takes all, part-a or b6; resend-refused takes all, a, b, c or d; replace-refused takes all, a, b or c; resend-unchanged takes all, or a to h
         type: choice
         options:
           - all
@@ -70,6 +71,10 @@ on:
           - b
           - c
           - d
+          - e
+          - f
+          - g
+          - h
         default: all
         required: false
       excluded_regime:

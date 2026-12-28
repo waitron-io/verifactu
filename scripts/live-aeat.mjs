@@ -5202,8 +5202,7 @@ const REFUSED_RECORD_PROBES = {
   },
 };
 
-function refusedRecordCases(mode, argument) {
-  const { cases, choices } = REFUSED_RECORD_PROBES[mode];
+function chosenCases(mode, { cases, choices }, argument) {
   if (argument === undefined || argument === "" || argument === "all") return Object.keys(cases);
   if (Object.hasOwn(cases, argument)) return [argument];
   throw new Error(`Unknown ${mode} cases ${argument}: use ${choices}`);
@@ -5322,6 +5321,412 @@ async function submitRefusedRecordProbe(
     withoutAnswer: [...withoutAnswer],
     ...(questionNotAnswered.length > 0 && { questionNotAnswered }),
   };
+}
+
+// One case per way a refusal can end, or a record can arrive late:
+// A: refused for its date, which stops being in the future at midnight. The next two receipts of
+//    its chain are accepted meanwhile, so it also arrives after its successors.
+// B, C: refused because AEAT does not hold the invoice they correct or cancel, which then arrives.
+// D: refused for a customer number that stays unknown.
+// E: sent for the first time after its successors.
+// F: a right record under a heading with the business's name misspelt.
+// G: two chained records in one request, the first with that misspelt name inside.
+// H: names an invented producer of the invoicing program.
+// A to E are sent before the rest, which therefore cannot affect them; A's end waits for midnight.
+const RESEND_UNCHANGED = {
+  choices: "all, a, b, c, d, e, f, g or h",
+  cases: { a: true, b: true, c: true, d: true, e: true, f: true, g: true, h: true },
+};
+const INVENTED_PRODUCER = { NombreRazon: "Invented Producer", NIF: "98765432M" };
+// In the order they are sent. A step is sent only once the steps in `needs` were answered as named.
+const RESEND_UNCHANGED_STEPS = {
+  caseAOpening: { says: "opening receipt" },
+  caseALate: { says: "receipt dated tomorrow, expected refused with 1112" },
+  caseANext: { says: "receipt chained behind the refused one" },
+  caseALast: { says: "receipt chained behind that one" },
+  caseBCorrection: {
+    says: "correction (Subsanacion S) of a receipt AEAT does not hold yet, expected refused with 3002",
+  },
+  caseBReceipt: { says: "the receipt it corrects", needs: { caseBCorrection: "refused" } },
+  caseBCorrectionAgain: {
+    says: "the refused correction again, unchanged",
+    again: "caseBCorrection",
+    needs: { caseBCorrection: "refused", caseBReceipt: "accepted" },
+  },
+  caseCCancellation: {
+    says: "cancellation of a receipt AEAT does not hold yet, expected refused with 3002",
+  },
+  caseCReceipt: { says: "the receipt it cancels", needs: { caseCCancellation: "refused" } },
+  caseCCancellationAgain: {
+    says: "the refused cancellation again, unchanged",
+    again: "caseCCancellation",
+    needs: { caseCCancellation: "refused", caseCReceipt: "accepted" },
+  },
+  caseDInvoice: { says: "full invoice to an invented number, expected refused with 1239" },
+  caseDInvoiceAgain: {
+    says: "the refused full invoice again, unchanged",
+    again: "caseDInvoice",
+    needs: { caseDInvoice: "refused" },
+  },
+  caseEOpening: { says: "opening receipt" },
+  caseENext: { says: "third receipt of the chain, sent before the second" },
+  caseELast: { says: "fourth receipt of the chain, sent before the second" },
+  caseELate: { says: "second receipt of the chain, sent after the third and fourth" },
+  caseALateAgain: {
+    says: "the refused receipt again, unchanged, now that its day has begun",
+    again: "caseALate",
+    needs: { caseALate: "refused" },
+    afterMidnight: true,
+    tries: 5,
+  },
+  caseFReceipt: {
+    says: "right receipt, under a heading with the business's name misspelt",
+    misspeltHeading: true,
+  },
+  caseGFirst: {
+    says: "two chained receipts in one request, the first with the business's name misspelt inside, the second with the right name",
+    with: "caseGSecond",
+  },
+  caseHReceipt: { says: "receipt naming an invented producer of the invoicing program" },
+  caseHReceiptAgain: {
+    says: "that receipt again, unchanged",
+    again: "caseHReceipt",
+    needs: { caseHReceipt: "refused" },
+  },
+};
+const MINUTE = 60_000;
+// The test service has refused a receipt dated the next day at 22:41 Madrid time (run 46070947073)
+// and accepted one dated the new day at 00:10 (COMPLIANCE-AUDIT.md, 28 November 2026).
+const AFTER_MIDNIGHT = { resend: 11 * MINUTE, generated: 10.5 * MINUTE };
+const BEFORE_MIDNIGHT = { earliest: 300 * MINUTE, latest: 90 * MINUTE };
+
+function nextMadridMidnight(now) {
+  const [day, month, year] = madridDayFrom(now, 1).split("-").map(Number);
+  const utcMidnight = Date.UTC(year, month - 1, day);
+  return utcMidnight - madridClock(new Date(utcMidnight)).offsetMinutes * MINUTE;
+}
+
+function assertUnchangedResendStart(letters, now) {
+  if (!letters.includes("a")) return;
+  const left = nextMadridMidnight(now) - now.getTime();
+  if (left > BEFORE_MIDNIGHT.earliest || left < BEFORE_MIDNIGHT.latest) {
+    throw new Error(
+      "Nothing was sent: case a waits for Madrid midnight, so start between 19:00 and 22:30 Madrid time",
+    );
+  }
+}
+
+function unchangedResendRecords(letter, options, now) {
+  const prefix = `CI-RU-${options.runId}-${letter.toUpperCase()}`;
+  const base = buildTestRecord({ ...options, now });
+  if (letter === "h") Object.assign(base.SistemaInformatico, INVENTED_PRODUCER);
+  const build = (name, number, previous, { issuerName = options.name, ...changes } = {}) =>
+    chainedProbeRecord(
+      { ...base, NombreRazonEmisor: issuerName },
+      {
+        serial: `${base.IDFactura.NumSerieFactura.replace("CI/", "CI-RU/")}-${letter.toUpperCase()}${number}`,
+        issueDate: madridDayFrom(now, 0),
+        reference: `${prefix}${name}`,
+        type: "F2",
+        description: `Unchanged resend: case ${letter.toUpperCase()}`,
+        lines: RECEIPT_42_AT_TEN,
+        previous,
+        generatedAt: now,
+        installation: prefix,
+        ...changes,
+      },
+    );
+  if (letter === "a" || letter === "e") {
+    const opening = build("Opening", 1);
+    // Generated within AEAT's 240 seconds of its second sending, so no 2004 hides another answer.
+    const dated = letter === "a" && {
+      issueDate: madridDayFrom(now, 1),
+      generatedAt: new Date(nextMadridMidnight(now) + AFTER_MIDNIGHT.generated),
+    };
+    const late = build("Late", 2, opening, dated || {});
+    const next = build("Next", 3, late);
+    const last = build("Last", 4, next);
+    return { opening, late, next, last };
+  }
+  if (letter === "d") {
+    return {
+      invoice: build("Invoice", 1, undefined, {
+        type: "F1",
+        recipient: INVENTED_SPANISH_CUSTOMER,
+      }),
+    };
+  }
+  if (letter === "g") {
+    const first = build("First", 1, undefined, { issuerName: misspeltName(options.name) });
+    return { first, second: build("Second", 2, first) };
+  }
+  const receipt = build("Receipt", 1);
+  if (letter === "f" || letter === "h") return { receipt };
+  const changed =
+    letter === "b"
+      ? {
+          ...receipt,
+          Subsanacion: "S",
+          Encadenamiento: { RegistroAnterior: { ...receipt.IDFactura, Huella: receipt.Huella } },
+        }
+      : buildTestCancellation({ record: receipt, issuedAt: now, now });
+  const name = letter === "b" ? "correction" : "cancellation";
+  const body = { ...changed, RefExterna: `${prefix}${name[0].toUpperCase()}${name.slice(1)}` };
+  const record = { ...body, Huella: computeHuella(body) };
+  assertValid(record, { now });
+  return { receipt, [name]: record };
+}
+
+function unchangedResendAnswer({ transportError, lines }, reply) {
+  if (transportError !== undefined) {
+    // A fault that blames the sender is AEAT's answer to the whole request.
+    const fault = /<faultcode[^>]*>[^<]*Client[^<]*<[\s\S]*?<faultstring[^>]*>([^<]*)</.exec(
+      reply ?? "",
+    );
+    return fault
+      ? { kind: "refused whole", text: `WHOLE SENDING REFUSED (${fault[1].trim()})` }
+      : { kind: "none", text: `no answer (${transportError})` };
+  }
+  const each = lines.map(unchangedResendLineAnswer);
+  const kinds = new Set(each.map(({ kind }) => kind));
+  return {
+    kind: kinds.size === 1 ? each[0].kind : kinds.has("none") ? "none" : "mixed",
+    text: each.map(({ text }) => text).join(", then "),
+  };
+}
+
+function unchangedResendLineAnswer({
+  EstadoRegistro,
+  CodigoErrorRegistro,
+  DescripcionErrorRegistro,
+  RegistroDuplicado,
+}) {
+  const detail = [CodigoErrorRegistro, DescripcionErrorRegistro].filter(Boolean).join(" ");
+  if (["Correcto", "AceptadoConErrores"].includes(EstadoRegistro)) {
+    return {
+      kind: "accepted",
+      text: detail ? `ACCEPTED WITH A WARNING (${EstadoRegistro}, ${detail})` : "ACCEPTED",
+    };
+  }
+  if (EstadoRegistro !== "Incorrecto") return { kind: "none", text: "a reply without a state" };
+  if (Number(CodigoErrorRegistro) === 3000) {
+    const held = RegistroDuplicado?.EstadoRegistroDuplicado ?? "not stated";
+    return { kind: "duplicate", text: `DUPLICATE (${detail}; state of the one held: ${held})` };
+  }
+  return { kind: "refused", text: `REFUSED (${detail || "no code"})` };
+}
+
+function unchangedResendHolding(entry) {
+  if (entry.error ?? entry.unanswered) return "unknown, its lookup gave no clear answer";
+  if (entry.EstadoRegistro === undefined) return "nothing";
+  return [
+    entry.holds ?? `another fingerprint (${entry.Huella ?? "none stated"})`,
+    entry.EstadoRegistro,
+    entry.CodigoErrorRegistro,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+const isClearAnswer = (answer, more = []) =>
+  ["accepted", "refused", "duplicate", ...more].includes(answer.kind) && !answer.unclear;
+
+function unchangedResendResults(letters, answers, holdings, senderNote) {
+  const answerTo = (stage) => answers[stage] ?? { kind: "none", text: "not reached" };
+  const resend = (first, again) => ({
+    answered: isClearAnswer(answerTo(again)),
+    text: `first ${answerTo(first).text}; again ${answerTo(again).text}`,
+  });
+  const arrival = (late, lastBefore) => {
+    const letter = late[4];
+    const successors = [`case${letter}Next`, `case${letter}Last`];
+    const change = successors.map((stage) => {
+      const [before, after] = [lastBefore, late].map((step) => holdings[step]?.[stage]);
+      return `${stage} before: ${before ?? "not looked up"}, after: ${after ?? "not looked up"}`;
+    });
+    return {
+      answered:
+        isClearAnswer(answerTo(late)) &&
+        successors.some((stage) => answerTo(stage).kind === "accepted"),
+      text: `${answerTo(late).text}; ${change.join("; ")}`,
+    };
+  };
+  const wrongProgram = () => {
+    const first = answerTo("caseHReceipt");
+    if (first.kind !== "refused") {
+      return { answered: isClearAnswer(first, ["refused whole"]), text: first.text };
+    }
+    return resend("caseHReceipt", "caseHReceiptAgain");
+  };
+  const names = (stage) => ({
+    answered: isClearAnswer(answerTo(stage), ["refused whole", "mixed"]),
+    text: `${answerTo(stage).text}; AEAT holds ${Object.values(holdings[stage] ?? {}).join(" and ") || "not looked up"}`,
+  });
+  const questions = {
+    "(a) sent again unchanged once the cause of the refusal is gone": {
+      a: () => resend("caseALate", "caseALateAgain"),
+      b: () => resend("caseBCorrection", "caseBCorrectionAgain"),
+      c: () => resend("caseCCancellation", "caseCCancellationAgain"),
+    },
+    "(a) sent again unchanged while the cause remains": {
+      d: () => resend("caseDInvoice", "caseDInvoiceAgain"),
+    },
+    "(b) arriving after its successors": {
+      e: () => arrival("caseELate", "caseELast"),
+      a: () => arrival("caseALateAgain", "caseALast"),
+    },
+    "(d) the business's name misspelt in the heading": {
+      f: () => {
+        const { answered, text } = names("caseFReceipt");
+        return { answered, text: `${text}. ${senderNote}` };
+      },
+    },
+    "(e) two chained records with different business names in one sending": {
+      g: () => names("caseGFirst"),
+    },
+    "(c) wrong details of the invoicing program": { h: wrongProgram },
+  };
+  return Object.entries(questions).flatMap(([question, cases]) => {
+    const asked = Object.keys(cases).filter((letter) => letters.includes(letter));
+    if (asked.length === 0) return [];
+    const found = asked.map((letter) => ({ letter: letter.toUpperCase(), ...cases[letter]() }));
+    const answered = found.some((each) => each.answered);
+    const text = found.map(
+      (each) => `case ${each.letter}${each.answered ? "" : " (gives no answer)"}: ${each.text}`,
+    );
+    return [{ question, answered, text: `${answered ? "" : "NOT ANSWERED. "}${text.join(" | ")}` }];
+  });
+}
+
+// No failure of one step, a fault of this script included, keeps the steps that do not need it
+// from being sent.
+async function submitUnchangedResendProbe(
+  client,
+  cabecera,
+  options,
+  letters,
+  { report, reportLookup, reportNotSent, rawRequest, rawReply },
+) {
+  const header = issuerConsultaHeader(cabecera.ObligadoEmision);
+  const records = {};
+  const answers = {};
+  const holdings = {};
+  const requests = {};
+  let wait;
+  const recordOf = (stage) => records[stage[4]]?.[stage.slice(5).toLowerCase()];
+  const lookUp = async (record, letter) => {
+    let entry;
+    for (const attempt of [1, 2, 3]) {
+      if (attempt > 1) await waitForNextSubmission(5);
+      entry = await lookupSentRecord(client, header, record);
+      if (entry.error === undefined) break;
+    }
+    delete entry.matchesExpectation;
+    const held = Object.entries(records[letter]).find(([, each]) => each.Huella === entry.Huella);
+    if (held) entry.holds = `case${letter}${held[0][0].toUpperCase()}${held[0].slice(1)}`;
+    return entry;
+  };
+  const heading = (misspelt) =>
+    misspelt
+      ? submissionHeader({ ...cabecera.ObligadoEmision, NombreRazon: misspeltName(options.name) })
+      : cabecera;
+  const sendStep = async (stage, step, sent) => {
+    const { again, afterMidnight, tries = 3 } = step;
+    const letter = stage[4];
+    let lost = false;
+    for (let attempt = 1; ; attempt++) {
+      if (wait !== undefined) await waitForNextSubmission(wait);
+      if (afterMidnight && attempt === 1) {
+        const generated = new Date(recordOf(again).FechaHoraHusoGenRegistro).getTime();
+        const resendAt = generated - AFTER_MIDNIGHT.generated + AFTER_MIDNIGHT.resend;
+        await waitForNextSubmission(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
+      }
+      records[letter] ??= unchangedResendRecords(letter.toLowerCase(), options, new Date());
+      const record = recordOf(again ?? stage);
+      const sending = step.with ? [record, recordOf(step.with)] : [record];
+      const evidence = await submitSuccessorStages(
+        client,
+        heading(step.misspeltHeading),
+        [[stage, () => sending]],
+        () => {},
+        waitForNextSubmission,
+      );
+      const entry = evidence[stage];
+      requests[stage] = rawRequest();
+      const answer = unchangedResendAnswer(entry, rawReply());
+      answers[stage] = answer;
+      report(stage, attempt, {
+        ...entry,
+        ...(again && { sameBytesAsFirst: requests[stage] === requests[again] }),
+      });
+      wait = isSubmissionWait(entry.TiempoEsperaEnvio) ? entry.TiempoEsperaEnvio : (wait ?? 60);
+      for (const each of sending) sent.add(recordSerial(each));
+      holdings[stage] = {};
+      const held = new Map();
+      for (const [name, each] of Object.entries(records[letter])) {
+        // A correction or cancellation is looked up under the receipt it is about.
+        const serial = each.IDFactura.NumSerieFactura;
+        if (!sent.has(serial) || each.Subsanacion) continue;
+        const about = `case${letter}${name[0].toUpperCase()}${name.slice(1)}`;
+        const found = await lookUp(each, letter);
+        holdings[stage][about] = unchangedResendHolding(found);
+        reportLookup(about, stage, found);
+        if (found.holds) held.set(recordOf(found.holds), holdings[stage][about]);
+      }
+      if (answer.kind === "none" && sending.every((each) => held.has(each))) {
+        const found = sending.map((each) => held.get(each)).join(" and ");
+        answers[stage] = {
+          kind: "accepted",
+          text: `ACCEPTED (its reply was lost; the lookup finds ${found})`,
+        };
+      }
+      if (lost && ["duplicate", "mixed"].includes(answers[stage].kind)) {
+        answers[stage].unclear = true;
+        answers[stage].text +=
+          ", UNCLEAR: an earlier try, whose reply was lost, may be the one held";
+      }
+      const refusedWhole = answers[stage].kind === "refused whole";
+      if (
+        attempt === tries ||
+        (refusedWhole ? step.misspeltHeading : answers[stage].kind !== "none")
+      )
+        return;
+      // A reply without a state is not asked for again: AEAT did receive the record.
+      if (entry.transportError === undefined) return;
+      lost ||= !refusedWhole;
+    }
+  };
+  const sentSerials = {};
+  for (const [stage, step] of Object.entries(RESEND_UNCHANGED_STEPS)) {
+    const letter = stage[4].toLowerCase();
+    if (!letters.includes(letter)) continue;
+    const unmet = Object.entries(step.needs ?? {}).find(
+      ([needed, kind]) =>
+        answers[needed].kind !== kind &&
+        // A duplicate is a record AEAT already holds.
+        !(kind === "accepted" && answers[needed].kind === "duplicate"),
+    );
+    if (unmet) {
+      const text = `not sent, because ${unmet[0]} was not ${unmet[1]}: ${answers[unmet[0]].text}`;
+      answers[stage] = { kind: "not sent", text };
+      reportNotSent(stage, text);
+      continue;
+    }
+    try {
+      await sendStep(stage, step, (sentSerials[letter] ??= new Set()));
+    } catch (error) {
+      const text = `the script failed: ${error instanceof Error ? error.message : error}`;
+      // An answer AEAT already gave stands.
+      if (!answers[stage] || answers[stage].kind === "none")
+        answers[stage] = { kind: "none", text };
+      reportNotSent(stage, text);
+    }
+  }
+  const [sender, other] = /^[A-HJNP-SUVW]/.test(options.nif)
+    ? ["a company's", "a self-employed person"]
+    : ["a person's", "a company"];
+  const senderNote = `The test certificate's tax number is ${sender}, so this teaches nothing about ${other}`;
+  return unchangedResendResults(letters, answers, holdings, senderNote);
 }
 
 export function buildFreshInstallationProbeRecords(options) {
@@ -6722,6 +7127,7 @@ async function main() {
       "second-cancellation",
       "resend-refused",
       "replace-refused",
+      "resend-unchanged",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -6729,8 +7135,11 @@ async function main() {
   const fullInvoicePart =
     mode === "full-invoice-changes" ? fullInvoiceChangesPart(process.argv[3]) : undefined;
   const refusedCases = Object.hasOwn(REFUSED_RECORD_PROBES, mode)
-    ? refusedRecordCases(mode, process.argv[3])
+    ? chosenCases(mode, REFUSED_RECORD_PROBES[mode], process.argv[3])
     : undefined;
+  const unchangedCases =
+    mode === "resend-unchanged" ? chosenCases(mode, RESEND_UNCHANGED, process.argv[3]) : undefined;
+  if (unchangedCases) assertUnchangedResendStart(unchangedCases, new Date());
   const nif = required("AEAT_TEST_NIF");
   const name = required("AEAT_TEST_NAME");
   const passphrase = required("AEAT_TEST_P12_PASSWORD");
@@ -7354,6 +7763,53 @@ async function main() {
     );
     print("complete", evidence);
     if (evidence.withoutAnswer.length > 0 || evidence.questionNotAnswered) process.exitCode = 1;
+    return;
+  }
+
+  if (unchangedCases !== undefined) {
+    process.stdout.write(
+      "AEAT resend-unchanged question: (a) when AEAT refuses a record and the same record is sent again, byte for byte, is it judged afresh or answered as a duplicate (3000)? (b) What does AEAT answer to a record that arrives after its successors in the chain, and do they change? (c) Which code answers a record that names a wrong producer of the invoicing program, and is it the same the second time? (d) Is a right record refused when the heading misspells the business's name (4104)? (e) Are two chained records accepted in one sending when they carry different business names? Eight independent cases, seventeen records in twenty-one requests, each case its own installation and chain, every amount 42.00 at 10%. (A) four receipts chained in order; the second is dated tomorrow, expected refused with 1112, and is sent again unchanged at 00:11 Madrid time, when its date is no longer in the future. (B) a receipt and its correction (Subsanacion S), the correction sent first, expected refused with 3002; then the receipt, then the correction again. (C) the same with a cancellation. (D) a full invoice to an invented number, expected refused with 1239, twice. (E) four receipts chained in order, sent first, third, fourth, second. (F) a right receipt under a heading whose business name has two neighbouring letters swapped. (G) two chained receipts in one request under the right heading, the first with that misspelt name inside, the second with the right one. (H) a receipt whose invoicing program has an invented producer; sent again if refused. F, G and H are sent last, after (A) has ended. The invented number, for the customer and the producer, is 98765432M: eight digits with the check letter they require. Whether anybody holds it was not looked up. After each record, its case's invoices are looked up: holds names the record whose fingerprint AEAT returns. A request without a reply, or refused whole except in (F), is sent again after the service's normal wait, up to three times in all, five for the last of (A). Read the RESULT line of each question; one that says NOT ANSWERED makes the run exit 1. Test service only; results do not establish production behaviour.\n",
+    );
+    const parties = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+    };
+    const hidden = [
+      ...Object.values(parties),
+      ...(["f", "g"].some((each) => unchangedCases.includes(each)) ? [misspeltName(name)] : []),
+    ];
+    const print = (label, value) =>
+      process.stdout.write(`AEAT ${mode} ${label}: ${outageFlagEvidenceJson(value, hidden)}\n`);
+    const results = await submitUnchangedResendProbe(
+      client,
+      cabecera,
+      { ...parties, runId },
+      unchangedCases,
+      {
+        report: (stage, attempt, { lines, ...answer }) => {
+          print(`${stage} result`, {
+            case: stage[4],
+            record: RESEND_UNCHANGED_STEPS[stage].says,
+            attempt,
+            ...answer,
+            ...(lines?.length > 1 ? { lines } : lines?.[0]),
+          });
+          print(`${stage} exchange`, { request: lastRawRequest, reply: lastRawReply });
+        },
+        reportLookup: (stage, after, entry) => print(`${stage} lookup`, { after, ...entry }),
+        reportNotSent: (stage, message) => print(`${stage} unexpected`, message),
+        rawRequest: () => lastRawRequest,
+        rawReply: () => lastRawReply,
+      },
+    );
+    for (const { question, text } of results) print(`RESULT ${question}`, text);
+    const notAnswered = results.filter(({ answered }) => !answered);
+    print("complete", { notAnswered: notAnswered.map(({ question }) => question) });
+    if (notAnswered.length > 0) process.exitCode = 1;
     return;
   }
 
