@@ -55,15 +55,20 @@ on:
           - difference-date-2
           - difference-date-2-lookup
           - second-cancellation
+          - resend-refused
         default: consult
         required: true
       cases:
-        description: Cases the full-invoice-changes mode runs
+        description: Cases to run. full-invoice-changes takes all, part-a or b6; resend-refused takes all, a, b, c or d
         type: choice
         options:
           - all
           - part-a
           - b6
+          - a
+          - b
+          - c
+          - d
         default: all
         required: false
       excluded_regime:

@@ -5062,6 +5062,151 @@ async function submitSecondCancellationProbe(client, cabecera, options, report, 
   return evidence;
 }
 
+const RECEIPT_42_AT_TEN = [["10.00", "38.18", "3.82"]];
+// Invented numbers: the digits 98765432 with the check letter or digit they require.
+const INVENTED_SPANISH_CUSTOMER = { NombreRazon: "Invented Customer", NIF: "98765432M" };
+const INVENTED_EU_CUSTOMER = {
+  NombreRazon: "Invented Customer",
+  IDOtro: { CodigoPais: "DE", IDType: "02", ID: "DE987654328" },
+};
+const RESEND_REFUSED_CASES = {
+  a: {
+    caseAReceipt: { type: "F2", number: 1, says: "receipt of 42.00", lookUp: true },
+    caseACorrection: {
+      type: "R5",
+      number: 2,
+      names: "caseAReceipt",
+      fault: true,
+      says: "correction of -42.00, RechazoPrevio S without Subsanacion",
+    },
+    caseALater: { type: "F2", number: 3, says: "later receipt of 42.00" },
+    caseAResend: {
+      again: "caseACorrection",
+      says: "the correction again, Subsanacion S and RechazoPrevio X",
+      lookUp: true,
+    },
+  },
+  b: {
+    caseBReceipt: { type: "F2", number: 1, says: "receipt of 42.00", lookUp: true },
+    caseBResend: {
+      again: "caseBReceipt",
+      says: "the receipt again, Subsanacion S and RechazoPrevio X",
+    },
+  },
+  c: {
+    caseCInvoice: {
+      type: "F1",
+      number: 1,
+      recipient: INVENTED_SPANISH_CUSTOMER,
+      says: "full invoice of 42.00 to an invented Spanish number",
+    },
+  },
+  d: {
+    caseDInvoice: {
+      type: "F1",
+      number: 1,
+      recipient: INVENTED_EU_CUSTOMER,
+      says: "full invoice of 42.00 to an invented German VAT number",
+    },
+  },
+};
+
+function resendRefusedCases(argument) {
+  if (argument === undefined || argument === "" || argument === "all") {
+    return Object.keys(RESEND_REFUSED_CASES);
+  }
+  if (Object.hasOwn(RESEND_REFUSED_CASES, argument)) return [argument];
+  throw new Error(`Unknown resend-refused cases ${argument}: use all, a, b, c or d`);
+}
+
+function resendRefusedRecord(options, stage, spec, now, records) {
+  const letter = stage[4];
+  const last = Object.values(records).at(-1);
+  const previous = last && { IDFactura: last.IDFactura, Huella: last.Huella };
+  const reference = `CI-RR-${options.runId}-${stage.slice(4)}`;
+  if (spec.again) {
+    const record = refreshProbeRecordGeneration(
+      {
+        ...records[spec.again],
+        RefExterna: reference,
+        Subsanacion: "S",
+        RechazoPrevio: "X",
+        Encadenamiento: { RegistroAnterior: { ...previous.IDFactura, Huella: previous.Huella } },
+      },
+      now,
+    );
+    assertValid(record, { now });
+    return record;
+  }
+  const base = buildTestRecord({ ...options, now });
+  const record = chainedProbeRecord(base, {
+    serial: `${base.IDFactura.NumSerieFactura.replace("CI/", "CI-RR/")}-${letter}${spec.number}`,
+    issueDate: madridDayFrom(now, 0),
+    reference,
+    type: spec.type,
+    named: records[spec.names],
+    description: `Resend after a refusal: case ${letter}`,
+    lines: spec.type === "R5" ? negated(RECEIPT_42_AT_TEN) : RECEIPT_42_AT_TEN,
+    previous,
+    generatedAt: now,
+    installation: `CI-RR-${options.runId}-${letter}`,
+    recipient: spec.recipient,
+  });
+  return spec.fault ? { ...record, RechazoPrevio: "S" } : record;
+}
+
+// The cases are independent: one without an answer never keeps the others from being sent.
+async function submitResendRefusedProbe(
+  client,
+  cabecera,
+  options,
+  letters,
+  report,
+  reportConsulta,
+) {
+  const withoutAnswer = new Set();
+  const lookUps = [];
+  let wait;
+  for (const letter of letters) {
+    const records = {};
+    for (const [stage, spec] of Object.entries(RESEND_REFUSED_CASES[letter])) {
+      let evidence;
+      for (const attempt of [1, 2]) {
+        if (wait !== undefined) await waitForNextSubmission(wait);
+        records[stage] ??= resendRefusedRecord(options, stage, spec, new Date(), records);
+        evidence = await submitSuccessorStages(
+          client,
+          cabecera,
+          [[stage, () => [records[stage]]]],
+          (_stage, entry) => report(stage, spec, attempt, entry),
+          waitForNextSubmission,
+        );
+        const next = evidence[stage].TiempoEsperaEnvio;
+        wait = isSubmissionWait(next) ? next : (wait ?? 60);
+        if (evidence[stage].transportError === undefined) break;
+      }
+      if (spec.lookUp) lookUps.push([letter, stage, records[stage]]);
+      if (evidence.incomplete) {
+        withoutAnswer.add(letter.toUpperCase());
+        break;
+      }
+    }
+  }
+  const header = issuerConsultaHeader(cabecera.ObligadoEmision);
+  for (const [letter, stage, record] of lookUps) {
+    let entry;
+    for (const attempt of [1, 2]) {
+      if (attempt === 2) await waitForNextSubmission(wait);
+      entry = await lookupSentRecord(client, header, record);
+      delete entry.matchesExpectation;
+      reportConsulta(stage, entry);
+      if (entry.error === undefined) break;
+    }
+    if (entry.error !== undefined) withoutAnswer.add(letter.toUpperCase());
+  }
+  return { withoutAnswer: [...withoutAnswer] };
+}
+
 export function buildFreshInstallationProbeRecords(options) {
   const base = buildTestRecord(options);
   const recordFor = (kind) => {
@@ -6458,12 +6603,14 @@ async function main() {
       "difference-date-2",
       "difference-date-2-lookup",
       "second-cancellation",
+      "resend-refused",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
   }
   const fullInvoicePart =
     mode === "full-invoice-changes" ? fullInvoiceChangesPart(process.argv[3]) : undefined;
+  const resendCases = mode === "resend-refused" ? resendRefusedCases(process.argv[3]) : undefined;
   const nif = required("AEAT_TEST_NIF");
   const name = required("AEAT_TEST_NAME");
   const passphrase = required("AEAT_TEST_P12_PASSWORD");
@@ -7045,6 +7192,44 @@ async function main() {
     );
     print("complete", evidence);
     if (evidence.incomplete) process.exitCode = 1;
+    return;
+  }
+
+  if (mode === "resend-refused") {
+    process.stdout.write(
+      'AEAT resend-refused question: what does AEAT answer when an invoice record is sent again as a new record with Subsanacion=S and RechazoPrevio=X, and to a customer number it does not know? Four independent cases, eight records, one per request, all dated today; each case is its own installation with its own chain. (A) a receipt of 42.00; a correction of -42.00 with a deliberate fault, RechazoPrevio=S without Subsanacion, expected refused with 1161; another receipt of 42.00 chained behind it; then the correction again with S and X, unchanged except for the fault. (B) a receipt of 42.00, then the same receipt again with S and X though it was accepted: is it refused, and with which code? (C) a full invoice (F1) of 42.00 to a Spanish number: refused with 1109, 1110 or 1193, or accepted with 2001? (D) a full invoice of 42.00 to a German VAT number: 1121? The customer numbers in (C) and (D), 98765432M and DE987654328, are invented: the digits 98765432 with the check letter or digit they require. Whether anybody holds them was not looked up. A request that gets a web page or no answer is sent once more, the same record, after the service\'s normal wait; if that fails too, the rest of its case is not sent and the next case is. Both receipts and the correction are then looked up. Read EstadoRegistro, CodigoErrorRegistro, DescripcionErrorRegistro and RegistroDuplicado in each "result" line; the "exchange" line has AEAT\'s exact words. Exit 0 when every case got an answer, whatever it was; exit 1 when one got none. Test service only; results do not establish production behaviour.\n',
+    );
+    const parties = {
+      nif,
+      name,
+      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+      systemName: required("AEAT_TEST_SYSTEM_NAME"),
+      recipientNif: recipient.NIF,
+      recipientName: recipient.NombreRazon,
+    };
+    const print = (label, value) =>
+      process.stdout.write(
+        `AEAT ${mode} ${label}: ${outageFlagEvidenceJson(value, Object.values(parties))}\n`,
+      );
+    const evidence = await submitResendRefusedProbe(
+      client,
+      cabecera,
+      { ...parties, runId },
+      resendCases,
+      (stage, { says }, attempt, { lines, ...answer }) => {
+        print(`${stage} result`, {
+          case: stage[4],
+          record: says,
+          attempt,
+          ...answer,
+          ...lines?.[0],
+        });
+        print(`${stage} exchange`, { request: lastRawRequest, reply: lastRawReply });
+      },
+      (stage, entry) => print(`${stage} lookup`, entry),
+    );
+    print("complete", evidence);
+    if (evidence.withoutAnswer.length > 0) process.exitCode = 1;
     return;
   }
 
