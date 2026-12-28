@@ -5311,6 +5311,193 @@ test("resend-refused can run one case, and refuses a name it does not know", () 
   assert.match(workflow, /^ {6}cases:\n(?: {8}.*\n)*(?: {10}- [abcd]\n){4}/m);
 });
 
+const REPLACE_REFUSED_STAGES = [
+  "caseAInvoice",
+  "caseAReplacement",
+  "caseBReceipt",
+  "caseBCredit",
+  "caseBInvoice",
+  "caseBReplacement",
+  "caseCInvoice",
+  "caseCFirstReplacement",
+  "caseCReplacement",
+];
+const UNKNOWN_CUSTOMER_REFUSALS = ["AInvoice", "BInvoice", "CInvoice", "CFirstReplacement"].flatMap(
+  (ref) => refusedCancellation(ref, 1239),
+);
+
+test("replace-refused sends the three cases, each R4 S naming the refused record it replaces", () => {
+  const { run, results, exchanges, lookups } = runSpoiledMode(
+    "replace-refused",
+    UNKNOWN_CUSTOMER_REFUSALS,
+  );
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.equal(run.stdout.includes(decimalOptions.recipientNif), false);
+  assert.equal(run.stdout.includes("Synthetic Recipient"), false);
+  const records = Object.fromEntries(
+    Object.entries(exchanges).map(([stage, { request }]) => [
+      stage,
+      parseEnvio(request.replaceAll("[identity]", decimalOptions.nif)).registros[0].RegistroAlta,
+    ]),
+  );
+  const customers = { "98765432M": "unknown", "98765431G": "second unknown" };
+  assert.deepEqual(
+    Object.entries(records).map(([stage, record]) => {
+      const customer = record.Destinatarios?.IDDestinatario[0];
+      return [
+        stage,
+        [record.TipoFactura, record.TipoRectificativa, record.ImporteTotal]
+          .filter(Boolean)
+          .join(" "),
+        record.IDFactura.NumSerieFactura.split("-").at(-1),
+        customer && (customers[customer.NIF] ?? "configured"),
+        record.FacturasRectificadas?.IDFacturaRectificada.map(({ NumSerieFactura }) =>
+          NumSerieFactura.split("-").at(-1),
+        ).join(),
+        Object.keys(records).find(
+          (each) => records[each].Huella === record.Encadenamiento.RegistroAnterior?.Huella,
+        ) ?? "first",
+      ];
+    }),
+    [
+      ["caseAInvoice", "F1 42.00", "A1", "unknown", undefined, "first"],
+      ["caseAReplacement", "R4 S 42.00", "A2", "configured", "A1", "caseAInvoice"],
+      ["caseBReceipt", "F2 42.00", "B1", undefined, undefined, "first"],
+      ["caseBCredit", "F2 -42.00", "B2", undefined, undefined, "caseBReceipt"],
+      ["caseBInvoice", "F1 42.00", "B3", "unknown", undefined, "caseBCredit"],
+      ["caseBReplacement", "R4 S 42.00", "B4", "configured", "B3", "caseBInvoice"],
+      ["caseCInvoice", "F1 42.00", "C1", "unknown", undefined, "first"],
+      ["caseCFirstReplacement", "R4 S 42.00", "C2", "second unknown", "C1", "caseCInvoice"],
+      ["caseCReplacement", "R4 S 42.00", "C3", "configured", "C2", "caseCFirstReplacement"],
+    ],
+  );
+  for (const record of Object.values(records)) {
+    assert.equal(record.Subsanacion, undefined);
+    assert.equal(record.RechazoPrevio, undefined);
+    assert.equal(record.FechaOperacion, undefined);
+    assert.deepEqual(
+      record.ImporteRectificacion,
+      record.TipoFactura === "R4"
+        ? { BaseRectificada: "0.00", CuotaRectificada: "0.00" }
+        : undefined,
+    );
+  }
+  assert.deepEqual(
+    Object.values(results).map(({ CodigoErrorRegistro }) => CodigoErrorRegistro ?? "accepted"),
+    [1239, "accepted", "accepted", "accepted", 1239, "accepted", 1239, 1239, "accepted"],
+  );
+  assert.deepEqual(
+    Object.entries(lookups).map(([stage, entry]) => [stage, entry.Huella]),
+    ["caseAReplacement", "caseBReceipt", "caseBCredit", "caseBReplacement", "caseCReplacement"].map(
+      (stage) => [stage, records[stage].Huella],
+    ),
+  );
+  assert.match(run.stdout, /^AEAT replace-refused complete: \{"withoutAnswer":\[\]\}$/m);
+});
+
+test("replace-refused reports a refused replacement as an answer and exits 0", () => {
+  const { run, results } = runSpoiledMode("replace-refused", [
+    ...UNKNOWN_CUSTOMER_REFUSALS,
+    ...refusedCancellation("AReplacement", 1118),
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.deepEqual(Object.keys(results), REPLACE_REFUSED_STAGES);
+  assert.equal(results.caseAReplacement.CodigoErrorRegistro, 1118);
+});
+
+for (const [title, spoiled, stage, answer, unsent] of [
+  [
+    "an invented number is accepted",
+    UNKNOWN_CUSTOMER_REFUSALS.filter(({ ref }) => ref !== "AInvoice"),
+    "caseAInvoice",
+    "Correcto",
+    ["caseAReplacement"],
+  ],
+  [
+    "the second invented number is accepted",
+    UNKNOWN_CUSTOMER_REFUSALS.filter(({ ref }) => ref !== "CFirstReplacement"),
+    "caseCFirstReplacement",
+    "Correcto",
+    ["caseCReplacement"],
+  ],
+  [
+    "AEAT already holds the invoice",
+    [
+      ...UNKNOWN_CUSTOMER_REFUSALS.filter(({ ref }) => ref !== "BInvoice"),
+      ...refusedCancellation("BInvoice", 3000),
+    ],
+    "caseBInvoice",
+    "Incorrecto 3000",
+    ["caseBReplacement"],
+  ],
+  [
+    "the receipt's credit is refused",
+    [...UNKNOWN_CUSTOMER_REFUSALS, ...refusedCancellation("BCredit", 1100)],
+    "caseBCredit",
+    "Incorrecto 1100",
+    ["caseBInvoice", "caseBReplacement"],
+  ],
+]) {
+  test(`replace-refused ends a case as not answered when ${title}`, () => {
+    const { run, results } = runSpoiledMode("replace-refused", spoiled);
+    const letter = stage[4];
+    assert.equal(run.status, 1, run.stderr + run.stdout);
+    assert.deepEqual(
+      Object.keys(results),
+      REPLACE_REFUSED_STAGES.filter((each) => !unsent.includes(each)),
+    );
+    const expected = stage === "caseBCredit" ? "accepted" : "refused";
+    assert.ok(
+      run.stdout.includes(
+        `AEAT replace-refused ${stage} unexpected: "expected ${expected}, AEAT answered ${answer}: case ${letter} does not answer its question, and the rest of it was not sent"\n`,
+      ),
+      run.stdout,
+    );
+    assert.ok(
+      run.stdout.includes(`complete: {"withoutAnswer":[],"questionNotAnswered":["${letter}"]}\n`),
+    );
+  });
+}
+
+test("replace-refused sends the same record once more after a web page", () => {
+  const { run, results } = runSpoiledMode("replace-refused", [
+    { ref: "AReplacement", pages: 1 },
+    ...UNKNOWN_CUSTOMER_REFUSALS,
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const requests = [
+    ...run.stdout.matchAll(/^AEAT replace-refused caseAReplacement exchange: (.*)$/gm),
+  ].map((match) => JSON.parse(match[1]).request);
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0], requests[1]);
+  assert.equal(results.caseAReplacement.attempt, 2);
+  assert.deepEqual(Object.keys(results), REPLACE_REFUSED_STAGES);
+});
+
+test("replace-refused skips the rest of a case without an answer, and exits 1", () => {
+  const { run, results } = runSpoiledMode("replace-refused", [
+    { ref: "BCredit", pages: 2 },
+    ...UNKNOWN_CUSTOMER_REFUSALS,
+  ]);
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.deepEqual(
+    Object.keys(results),
+    REPLACE_REFUSED_STAGES.filter((stage) => !["caseBInvoice", "caseBReplacement"].includes(stage)),
+  );
+  assert.match(run.stdout, /^AEAT replace-refused complete: \{"withoutAnswer":\["B"\]\}$/m);
+});
+
+test("replace-refused can run one case, and refuses a name it does not know", () => {
+  const one = runSpoiledMode("replace-refused", UNKNOWN_CUSTOMER_REFUSALS, "c");
+  assert.equal(one.run.status, 0, one.run.stderr + one.run.stdout);
+  assert.deepEqual(Object.keys(one.results), REPLACE_REFUSED_STAGES.slice(6));
+  const unknown = runSpoiledMode("replace-refused", [], "d");
+  assert.equal(unknown.run.status, 1);
+  assert.match(unknown.run.stderr, /Unknown replace-refused cases d: use all, a, b or c/);
+  const workflow = readFileSync(".github/workflows/live-aeat.yml", "utf8");
+  assert.match(workflow, /^ {10}- replace-refused$/m);
+});
+
 async function runFourBehaviourProbe(
   adjust = () => {},
   failWait = false,

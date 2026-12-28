@@ -56,10 +56,11 @@ on:
           - difference-date-2-lookup
           - second-cancellation
           - resend-refused
+          - replace-refused
         default: consult
         required: true
       cases:
-        description: Cases to run. full-invoice-changes takes all, part-a or b6; resend-refused takes all, a, b, c or d
+        description: Cases to run. full-invoice-changes takes all, part-a or b6; resend-refused takes all, a, b, c or d; replace-refused takes all, a, b or c
         type: choice
         options:
           - all
