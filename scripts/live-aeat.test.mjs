@@ -5765,6 +5765,69 @@ test("resend-unchanged sends the misspelt name only in the heading, then only in
   );
 });
 
+test("resend-unchanged prints the misspelt name as such, and only where it was sent", () => {
+  const { exchanges, answers } = runResendUnchanged([
+    { ref: "FReceipt", fault: "Codigo[4104].NOMBRE_RAZON: Synthetic sIsuer" },
+  ]);
+  const printedNames = (stage) =>
+    [...exchanges[stage].request.matchAll(/<sf:NombreRazon(?:Emisor)?>(\[[^<]*identity\])</g)].map(
+      (match) => match[1],
+    );
+  const [right, wrong] = ["[identity]", "[misspelt identity]"];
+  assert.deepEqual(printedNames("caseFReceipt").slice(0, 2), [wrong, right]);
+  assert.equal(printedNames("caseGFirst")[0], right);
+  assert.equal(printedNames("caseGFirst").filter((name) => name === wrong).length, 1);
+  assert.match(answers[HEADING], /4104\]\.NOMBRE_RAZON: \[misspelt identity\]/);
+  for (const [stage, exchange] of Object.entries(exchanges)) {
+    if (["caseFReceipt", "caseGFirst"].includes(stage)) continue;
+    assert.equal(JSON.stringify(exchange).includes(wrong), false, stage);
+  }
+});
+
+test("resend-unchanged hides any tax number in AEAT's reply, and nothing else", () => {
+  const plain = runResendUnchanged();
+  assert.equal(plain.run.stdout.includes("[NIF]"), false);
+  const { run, results, exchanges, answers } = runResendUnchanged([
+    { ref: "FReceipt", fault: "Codigo[4112].Titular: 98765432M, IDCES-98765432M, ESX0000000T" },
+    { ref: "DInvoice", from: "invented refusal", to: "invented refusal\nX0000000T" },
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.match(
+    answers[HEADING],
+    /^case F: WHOLE SENDING REFUSED \(Codigo\[4112\]\.Titular: \[NIF\], IDCES-\[NIF\], \[NIF\]\)/,
+  );
+  assert.equal(run.stdout.includes("X0000000T"), false);
+  assert.equal(exchanges.caseFReceipt.reply.includes("98765432M"), false);
+  assert.match(exchanges.caseHReceipt.request, />98765432M</);
+  assert.match(answers[REMAINS], /again REFUSED \(1239 invented refusal\n\[NIF\]\)$/);
+  assert.equal(
+    exchanges.caseDInvoice.reply.replace("\n[NIF]", ""),
+    plain.exchanges.caseDInvoice.reply,
+  );
+  assert.equal(results.caseDInvoice.HuellaEnviada, plain.results.caseDInvoice.HuellaEnviada);
+});
+
+test("resend-unchanged prints the answers of cases a to e before it waits for midnight", () => {
+  const { run, answers } = runResendUnchanged();
+  const lines = run.stdout.split("\n");
+  const provisional = lines.flatMap((line, at) =>
+    line.startsWith("AEAT resend-unchanged PROVISIONAL ") ? [at] : [],
+  );
+  const at = (stage) => lines.findIndex((line) => line.includes(` ${stage} result: `));
+  assert.ok(provisional[0] > at("caseELate") && provisional.at(-1) < at("caseALateAgain"));
+  const early = provisional.map((each) => lines[each]);
+  assert.deepEqual(
+    early.map((line) => /before midnight: (.*?): "/.exec(line)[1]),
+    [GONE, REMAINS, ARRIVES_LATE],
+  );
+  assert.match(
+    early[0],
+    /case A \(gives no answer\): first REFUSED \(1112 .*\); again not reached \| case B: first REFUSED \(3002 .*\); again ACCEPTED/,
+  );
+  assert.equal(Object.keys(answers).length, 6);
+  assert.equal(run.stdout.match(/^AEAT resend-unchanged RESULT /gm).length, 6);
+});
+
 for (const start of ["2026-12-28T17:59:00Z", "2026-12-28T21:31:00Z", "2026-12-28T23:30:00Z"]) {
   test(`resend-unchanged sends nothing when case a starts at ${start}`, () => {
     const { run } = runResendUnchanged([], { start });

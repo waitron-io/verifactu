@@ -336,7 +336,7 @@ function codePointsMatching(character) {
   return codePointsByCharacter.get(character);
 }
 
-export function outageFlagEvidenceJson(evidence, identities) {
+export function outageFlagEvidenceJson(evidence, identities, label = "[identity]") {
   const named = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" };
   const whitespace = "(?:\\s|&#0*(?:9|10|13|32|160);|&#x0*(?:9|a|d|20|a0);)+";
   const patterns = [
@@ -367,7 +367,7 @@ export function outageFlagEvidenceJson(evidence, identities) {
     if (key === "NIFPresentador" && value !== undefined) return "[identity]";
     return typeof value === "string"
       ? patterns.reduce(
-          (text, pattern) => text.replace(pattern, "[identity]"),
+          (text, pattern) => text.replace(pattern, label),
           value.replace(presenter, "$1[identity]$2"),
         )
       : value;
@@ -5607,8 +5607,12 @@ async function submitUnchangedResendProbe(
   cabecera,
   options,
   letters,
-  { report, reportLookup, reportNotSent, rawRequest, rawReply },
+  { report, reportLookup, reportNotSent, reportSoFar, rawRequest, rawReply },
 ) {
+  const [sender, other] = /^[A-HJNP-SUVW]/.test(options.nif)
+    ? ["a company's", "a self-employed person"]
+    : ["a person's", "a company"];
+  const senderNote = `The test certificate's tax number is ${sender}, so this teaches nothing about ${other}`;
   const header = issuerConsultaHeader(cabecera.ObligadoEmision);
   const records = {};
   const answers = {};
@@ -5724,6 +5728,10 @@ async function submitUnchangedResendProbe(
       continue;
     }
     try {
+      if (step.afterMidnight) {
+        const sentSoFar = letters.filter((each) => "abcde".includes(each));
+        reportSoFar(unchangedResendResults(sentSoFar, answers, holdings, senderNote));
+      }
       await sendStep(stage, step, (sentSerials[letter] ??= new Set()));
     } catch (error) {
       const text = `the script failed: ${error instanceof Error ? error.message : error}`;
@@ -5733,10 +5741,6 @@ async function submitUnchangedResendProbe(
       reportNotSent(stage, text);
     }
   }
-  const [sender, other] = /^[A-HJNP-SUVW]/.test(options.nif)
-    ? ["a company's", "a self-employed person"]
-    : ["a person's", "a company"];
-  const senderNote = `The test certificate's tax number is ${sender}, so this teaches nothing about ${other}`;
   return unchangedResendResults(letters, answers, holdings, senderNote);
 }
 
@@ -7779,7 +7783,7 @@ async function main() {
 
   if (unchangedCases !== undefined) {
     process.stdout.write(
-      "AEAT resend-unchanged question: (a) when AEAT refuses a record and the same record is sent again, byte for byte, is it judged afresh or answered as a duplicate (3000)? (b) What does AEAT answer to a record that arrives after its successors in the chain, and do they change? (c) Which code answers a record that names a wrong producer of the invoicing program, and is it the same the second time? (d) Is a right record refused when the heading misspells the business's name (4104)? (e) Are two chained records accepted in one sending when they carry different business names? Eight independent cases, seventeen records in twenty-one requests, each case its own installation and chain, every amount 42.00 at 10%. (A) four receipts chained in order; the second is dated tomorrow, expected refused with 1112, and is sent again unchanged at 00:11 Madrid time, when its date is no longer in the future. (B) a receipt and its correction (Subsanacion S), the correction sent first, expected refused with 3002; then the receipt, then the correction again. (C) the same with a cancellation. (D) a full invoice to an invented number, expected refused with 1239, twice. (E) four receipts chained in order, sent first, third, fourth, second. (F) a right receipt under a heading whose business name has two neighbouring letters swapped. (G) two chained receipts in one request under the right heading, the first with that misspelt name inside, the second with the right one. (H) a receipt whose invoicing program has an invented producer; sent again if refused. F, G and H are sent last, after (A) has ended. The invented number, for the customer and the producer, is 98765432M: eight digits with the check letter they require. Whether anybody holds it was not looked up. After each record, its case's invoices are looked up: holds names the record whose fingerprint AEAT returns. A request without a reply, or refused whole except in (F), is sent again after the service's normal wait, up to three times in all, five for the last of (A). Read the RESULT line of each question; one that says NOT ANSWERED makes the run exit 1. Test service only; results do not establish production behaviour.\n",
+      "AEAT resend-unchanged question: (a) when AEAT refuses a record and the same record is sent again, byte for byte, is it judged afresh or answered as a duplicate (3000)? (b) What does AEAT answer to a record that arrives after its successors in the chain, and do they change? (c) Which code answers a record that names a wrong producer of the invoicing program, and is it the same the second time? (d) Is a right record refused when the heading misspells the business's name (4104)? (e) Are two chained records accepted in one sending when they carry different business names? Eight independent cases, seventeen records in twenty-one requests, each case its own installation and chain, every amount 42.00 at 10%. (A) four receipts chained in order; the second is dated tomorrow, expected refused with 1112, and is sent again unchanged at 00:11 Madrid time, when its date is no longer in the future. (B) a receipt and its correction (Subsanacion S), the correction sent first, expected refused with 3002; then the receipt, then the correction again. (C) the same with a cancellation. (D) a full invoice to an invented number, expected refused with 1239, twice. (E) four receipts chained in order, sent first, third, fourth, second. (F) a right receipt under a heading whose business name has two neighbouring letters swapped. (G) two chained receipts in one request under the right heading, the first with that misspelt name inside, the second with the right one. (H) a receipt whose invoicing program has an invented producer; sent again if refused. F, G and H are sent last, after (A) has ended. The invented number, for the customer and the producer, is 98765432M: eight digits with the check letter they require. Whether anybody holds it was not looked up. After each record, its case's invoices are looked up: holds names the record whose fingerprint AEAT returns. A request without a reply, or refused whole except in (F), is sent again after the service's normal wait, up to three times in all, five for the last of (A). PROVISIONAL lines, printed before the wait for midnight, repeat the answers so far. Read the RESULT line of each question; one that says NOT ANSWERED makes the run exit 1. Test service only; results do not establish production behaviour.\n",
     );
     const parties = {
       nif,
@@ -7789,12 +7793,19 @@ async function main() {
       recipientNif: recipient.NIF,
       recipientName: recipient.NombreRazon,
     };
-    const hidden = [
-      ...Object.values(parties),
-      ...(["f", "g"].some((each) => unchangedCases.includes(each)) ? [misspeltName(name)] : []),
-    ];
-    const print = (label, value) =>
-      process.stdout.write(`AEAT ${mode} ${label}: ${outageFlagEvidenceJson(value, hidden)}\n`);
+    const misspelt = ["f", "g"].some((each) => unchangedCases.includes(each))
+      ? [misspeltName(name)]
+      : [];
+    // AEAT may name the certificate's holder, who need not be a configured party.
+    const taxNumber = /(?<![0-9A-Z])(?:ES)?(?:\d{8}[A-Z]|[A-Z]\d{7}[0-9A-Z])(?![0-9A-Z])/gi;
+    const print = (label, value) => {
+      const marked = JSON.parse(outageFlagEvidenceJson(value, misspelt, "[misspelt identity]"));
+      const named = JSON.parse(outageFlagEvidenceJson(marked, Object.values(parties)));
+      const shown = JSON.stringify(named, (key, each) =>
+        typeof each === "string" && key !== "request" ? each.replace(taxNumber, "[NIF]") : each,
+      );
+      process.stdout.write(`AEAT ${mode} ${label}: ${shown}\n`);
+    };
     const results = await submitUnchangedResendProbe(
       client,
       cabecera,
@@ -7813,6 +7824,10 @@ async function main() {
         },
         reportLookup: (stage, after, entry) => print(`${stage} lookup`, { after, ...entry }),
         reportNotSent: (stage, message) => print(`${stage} unexpected`, message),
+        reportSoFar: (soFar) => {
+          for (const { question, text } of soFar)
+            print(`PROVISIONAL before midnight: ${question}`, text);
+        },
         rawRequest: () => lastRawRequest,
         rawReply: () => lastRawReply,
       },
