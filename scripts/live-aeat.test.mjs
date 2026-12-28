@@ -4922,7 +4922,7 @@ test("difference-date-2-lookup refuses a run id without its date", () => {
   assert.deepEqual(requests, []);
 });
 
-function runSpoiledMode(mode, spoiled, cases = "") {
+function runSpoiledMode(mode, spoiled, cases = "", start = "2026-12-28T10:00:00Z") {
   const target = new URL("./live-aeat.mjs", import.meta.url).href;
   const preload = `
     import assert from "node:assert/strict";
@@ -4930,11 +4930,13 @@ function runSpoiledMode(mode, spoiled, cases = "") {
     import { syncBuiltinESMExports } from "node:module";
     import { EventEmitter } from "node:events";
     import { fileURLToPath } from "node:url";
-    import { createFakeAeat } from ${JSON.stringify(new URL("../dist/testing/fake-aeat.js", import.meta.url).href)};
+    import { createFakeAeat, keyOf } from ${JSON.stringify(new URL("../dist/testing/fake-aeat.js", import.meta.url).href)};
+    import { parseEnvio } from ${JSON.stringify(new URL("../dist/index.js", import.meta.url).href)};
     const spoiled = ${JSON.stringify(spoiled)};
+    const sendings = new Map();
     const RealDate = Date;
     const realTimeout = setTimeout;
-    let clock = RealDate.parse("2026-12-28T10:00:00Z");
+    let clock = RealDate.parse(${JSON.stringify(start)});
     globalThis.Date = class extends RealDate {
       constructor(...args) { super(...(args.length ? args : [clock])); }
       static now() { return clock; }
@@ -4951,22 +4953,42 @@ function runSpoiledMode(mode, spoiled, cases = "") {
       req.end = (body) => {
         Promise.resolve().then(async () => {
           fake.setServerNow(new RealDate(clock));
+          const sentRef = body.match(/<sf:RefExterna>([^<]*)</)?.[1];
+          sendings.set(sentRef, (sendings.get(sentRef) ?? 0) + 1);
+          // "on" picks one sending of a record that is sent more than once.
+          const hit = ({ ref, on = sendings.get(sentRef) }) =>
+            body.includes("-" + ref + "</sf:RefExterna>") && on === sendings.get(sentRef);
+          for (const { refuse } of spoiled.filter((each) => each.refuse && hit(each))) {
+            const [entry] = parseEnvio(body).registros;
+            fake.reject(keyOf(entry.RegistroAlta ?? entry.RegistroAnulacion), refuse, "invented refusal");
+          }
+          if (${mode === "resend-unchanged"} && sentRef) {
+            const { cabecera, registros } = parseEnvio(body);
+            const inside = registros.map(({ RegistroAlta }) => RegistroAlta?.NombreRazonEmisor);
+            console.error("names: " + JSON.stringify([cabecera.ObligadoEmision.NombreRazon, ...inside]));
+          }
+          const lost = spoiled.find((each) => each.lost && hit(each));
+          if (lost?.lost === "request") throw new Error("read ECONNRESET");
+          const fault = spoiled.find((each) => each.fault && hit(each))?.fault;
           const down = spoiled.find(
-            ({ ref, lookups, pages }) =>
-              pages && body.includes(lookups ? "ConsultaFactuSistemaFacturacion" : "-" + ref + "</sf:RefExterna>"),
+            (each) =>
+              each.pages && (each.lookups ? body.includes("ConsultaFactuSistemaFacturacion") && (!each.since || [...sendings.keys()].some((sent) => sent?.endsWith("-" + each.since))) : hit(each)),
           );
           if (down) down.pages--;
-          let xml = down
+          let xml = fault
+            ? '<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"><env:Body><env:Fault><faultcode>env:Client</faultcode><faultstring>' + fault + "</faultstring></env:Fault></env:Body></env:Envelope>"
+            : down
             ? "<html><body>Not Found</body></html>"
             : await (await fake.fetch(url, { method: "POST", body })).text();
-          for (const { ref, from, to } of spoiled) {
-            if (from && body.includes("-" + ref + "</sf:RefExterna>")) {
+          if (lost) throw new Error("read ECONNRESET");
+          for (const { from, to, ...each } of spoiled) {
+            if (from && hit(each)) {
               assert.ok(xml.includes(from));
               xml = xml.replaceAll(from, to);
             }
           }
           const incoming = new EventEmitter();
-          incoming.statusCode = down ? 404 : 200;
+          incoming.statusCode = down ? 404 : fault ? 500 : 200;
           callback(incoming);
           incoming.emit("data", Buffer.from(xml));
           incoming.emit("end");
@@ -5496,6 +5518,338 @@ test("replace-refused can run one case, and refuses a name it does not know", ()
   assert.match(unknown.run.stderr, /Unknown replace-refused cases d: use all, a, b or c/);
   const workflow = readFileSync(".github/workflows/live-aeat.yml", "utf8");
   assert.match(workflow, /^ {10}- replace-refused$/m);
+});
+
+const RESEND_UNCHANGED_SENT = [
+  "caseAOpening",
+  "caseALate",
+  "caseANext",
+  "caseALast",
+  "caseBCorrection",
+  "caseBReceipt",
+  "caseBCorrectionAgain",
+  "caseCCancellation",
+  "caseCReceipt",
+  "caseCCancellationAgain",
+  "caseDInvoice",
+  "caseDInvoiceAgain",
+  "caseEOpening",
+  "caseENext",
+  "caseELast",
+  "caseELate",
+  "caseALateAgain",
+  "caseFReceipt",
+  "caseGFirst",
+  "caseHReceipt",
+  "caseHReceiptAgain",
+];
+const UNCHANGED_REFUSALS = [
+  { ref: "DInvoice", refuse: 1239 },
+  { ref: "HReceipt", refuse: 1176 },
+];
+
+function runResendUnchanged(
+  spoiled = [],
+  { cases, start = "2026-12-28T21:20:00Z", refusals = UNCHANGED_REFUSALS } = {},
+) {
+  const found = runSpoiledMode("resend-unchanged", [...refusals, ...spoiled], cases, start);
+  const answers = Object.fromEntries(
+    [...found.run.stdout.matchAll(/^AEAT resend-unchanged RESULT (.*?): (".*")$/gm)].map(
+      (match) => [match[1], JSON.parse(match[2])],
+    ),
+  );
+  return { ...found, answers };
+}
+const GONE = "(a) sent again unchanged once the cause of the refusal is gone";
+const REMAINS = "(a) sent again unchanged while the cause remains";
+const ARRIVES_LATE = "(b) arriving after its successors";
+const WRONG_PROGRAM = "(c) wrong details of the invoicing program";
+const HEADING = "(d) the business's name misspelt in the heading";
+const MIXED_NAMES = "(e) two chained records with different business names in one sending";
+
+const sentRecord = (exchange) => {
+  const [entry] = parseEnvio(
+    exchange.request.replaceAll("[identity]", decimalOptions.nif),
+  ).registros;
+  return entry.RegistroAlta ?? entry.RegistroAnulacion;
+};
+
+test("resend-unchanged sends its twenty-one requests in order, each second sending the same bytes", () => {
+  const { run, results, exchanges, answers } = runResendUnchanged();
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.deepEqual(Object.keys(results), RESEND_UNCHANGED_SENT);
+  assert.equal(run.stdout.match(/^AEAT resend-unchanged \w+ result:/gm).length, 21);
+  for (const stage of RESEND_UNCHANGED_SENT.filter((each) => each.endsWith("Again"))) {
+    assert.equal(results[stage].sameBytesAsFirst, true);
+    assert.equal(exchanges[stage].request, exchanges[stage.replace("Again", "")].request);
+  }
+  const records = Object.fromEntries(
+    Object.entries(exchanges)
+      .filter(([stage]) => !stage.endsWith("Again"))
+      .map(([stage, exchange]) => [stage, sentRecord(exchange)]),
+  );
+  const previous = (record) =>
+    Object.keys(records).find(
+      (each) => records[each].Huella === record.Encadenamiento.RegistroAnterior?.Huella,
+    ) ?? "first";
+  assert.deepEqual(
+    Object.entries(records).map(([stage, record]) => [
+      stage,
+      record.IDFactura.FechaExpedicionFactura ?? record.IDFactura.FechaExpedicionFacturaAnulada,
+      previous(record),
+    ]),
+    [
+      ["caseAOpening", "28-12-2026", "first"],
+      ["caseALate", "29-12-2026", "caseAOpening"],
+      ["caseANext", "28-12-2026", "caseALate"],
+      ["caseALast", "28-12-2026", "caseANext"],
+      ["caseBCorrection", "28-12-2026", "caseBReceipt"],
+      ["caseBReceipt", "28-12-2026", "first"],
+      ["caseCCancellation", "28-12-2026", "caseCReceipt"],
+      ["caseCReceipt", "28-12-2026", "first"],
+      ["caseDInvoice", "28-12-2026", "first"],
+      ["caseEOpening", "28-12-2026", "first"],
+      ["caseENext", "28-12-2026", "caseELate"],
+      ["caseELast", "28-12-2026", "caseENext"],
+      ["caseELate", "28-12-2026", "caseEOpening"],
+      ["caseFReceipt", "29-12-2026", "first"],
+      ["caseGFirst", "29-12-2026", "first"],
+      ["caseHReceipt", "29-12-2026", "first"],
+    ],
+  );
+  // The late receipt is not built until the opening one's wait is over.
+  const seconds = (stage) => Date.parse(records[stage].FechaHoraHusoGenRegistro) / 1000;
+  assert.ok(seconds("caseELate") - seconds("caseEOpening") >= 40);
+  assert.equal(records.caseBCorrection.Subsanacion, "S");
+  assert.equal(records.caseBCorrection.RechazoPrevio, undefined);
+  assert.equal(records.caseCCancellation.SinRegistroPrevio, undefined);
+  assert.equal(records.caseALate.FechaHoraHusoGenRegistro, "2026-12-29T00:10:30+01:00");
+  assert.equal(records.caseHReceipt.SistemaInformatico.NIF, "98765432M");
+  assert.notEqual(records.caseEOpening.SistemaInformatico.NIF, "98765432M");
+  assert.deepEqual(Object.keys(answers), [
+    GONE,
+    REMAINS,
+    ARRIVES_LATE,
+    HEADING,
+    MIXED_NAMES,
+    WRONG_PROGRAM,
+  ]);
+  assert.match(
+    answers[GONE],
+    /^case A: first REFUSED \(1112 .*\); again ACCEPTED \| case B: first REFUSED \(3002 .*\); again ACCEPTED \| case C: first REFUSED \(3002 .*\); again ACCEPTED$/,
+  );
+  assert.equal(
+    answers[REMAINS],
+    "case D: first REFUSED (1239 invented refusal); again REFUSED (1239 invented refusal)",
+  );
+  assert.equal(
+    answers[ARRIVES_LATE],
+    "case E: ACCEPTED; caseENext before: caseENext Correcto, after: caseENext Correcto; caseELast before: caseELast Correcto, after: caseELast Correcto | case A: ACCEPTED; caseANext before: caseANext Correcto, after: caseANext Correcto; caseALast before: caseALast Correcto, after: caseALast Correcto",
+  );
+  assert.equal(
+    answers[WRONG_PROGRAM],
+    "case H: first REFUSED (1176 invented refusal); again REFUSED (1176 invented refusal)",
+  );
+  assert.match(run.stdout, /^AEAT resend-unchanged complete: \{"notAnswered":\[\]\}$/m);
+});
+
+test("resend-unchanged reports a duplicate as one", () => {
+  const { run, answers } = runResendUnchanged([
+    ...["ALate", "BCorrection", "CCancellation", "ELate"].flatMap((ref) =>
+      refusedCancellation(ref, 3000).map((each) => ({ ...each, on: ref === "ELate" ? 1 : 2 })),
+    ),
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.equal(answers[GONE].match(/again DUPLICATE \(3000 invented refusal/g).length, 3);
+  assert.match(answers[ARRIVES_LATE], /^case E: DUPLICATE \(3000/);
+});
+
+for (const stage of RESEND_UNCHANGED_SENT) {
+  test(`resend-unchanged still answers every question when the reply at ${stage} is lost`, () => {
+    const ref = stage.slice(4).replace("Again", "");
+    const on = stage.endsWith("Again") ? 2 : 1;
+    const { run, answers } = runResendUnchanged([{ ref, on, lost: "reply" }]);
+    assert.equal(run.status, 0, run.stderr + run.stdout);
+    assert.equal(Object.values(answers).join().includes("gives no answer"), false);
+  });
+}
+
+for (const [ref, unsent, notAnswered] of [
+  ["ALate", ["caseALateAgain"], []],
+  ["CCancellation", ["caseCReceipt", "caseCCancellationAgain"], []],
+  ["DInvoice", ["caseDInvoiceAgain"], [REMAINS]],
+  ["FReceipt", [], [HEADING]],
+  ["GFirst", [], [MIXED_NAMES]],
+  ["HReceipt", ["caseHReceiptAgain"], [WRONG_PROGRAM]],
+]) {
+  test(`resend-unchanged sends every other case when ${ref} never gets an answer`, () => {
+    const { run, results, answers } = runResendUnchanged([{ ref, pages: 9 }]);
+    assert.equal(run.status, notAnswered.length, run.stderr + run.stdout);
+    assert.deepEqual(
+      Object.keys(results),
+      RESEND_UNCHANGED_SENT.filter((stage) => !unsent.includes(stage)),
+    );
+    assert.equal(results[`case${ref}`].attempt, 3);
+    assert.ok(run.stdout.includes(`complete: ${JSON.stringify({ notAnswered })}\n`));
+    for (const question of notAnswered) assert.match(answers[question], /^NOT ANSWERED\. /);
+  });
+}
+
+test("resend-unchanged takes a duplicate as held when it only needs AEAT to hold the record", () => {
+  const { run, answers } = runResendUnchanged([
+    { ref: "BReceipt", on: 1, lost: "reply" },
+    { lookups: true, pages: 999 },
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.match(answers[GONE], /\| case B: first REFUSED \(3002 .*\); again ACCEPTED \| case C/);
+});
+
+test("resend-unchanged goes on without its lookups, and says what changed since", () => {
+  const { run, results, answers } = runResendUnchanged([
+    { lookups: true, since: "ELate", pages: 999 },
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.deepEqual(Object.keys(results), RESEND_UNCHANGED_SENT);
+  assert.match(
+    answers[ARRIVES_LATE],
+    /^case E: ACCEPTED; caseENext before: caseENext Correcto, after: unknown, its lookup gave no clear answer;/,
+  );
+});
+
+test("resend-unchanged does not send a record again that was accepted the first time", () => {
+  const { run, results, answers } = runResendUnchanged([], { refusals: [] });
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.equal(results.caseDInvoiceAgain, undefined);
+  assert.equal(results.caseHReceiptAgain, undefined);
+  assert.match(answers[REMAINS], /not sent, because caseDInvoice was not refused: ACCEPTED/);
+  assert.equal(answers[WRONG_PROGRAM], "case H: ACCEPTED");
+});
+
+test("resend-unchanged reports a heading refused whole, and still sends what follows", () => {
+  const { run, results, exchanges, answers } = runResendUnchanged([
+    {
+      ref: "FReceipt",
+      fault: "Codigo[4104].Error en la cabecera: NIF: B12345674. NOMBRE_RAZON: Synthetic sIsuer",
+    },
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.deepEqual(Object.keys(results), RESEND_UNCHANGED_SENT);
+  assert.equal(results.caseFReceipt.attempt, 1);
+  assert.equal(run.stdout.includes("Synthetic sIsuer"), false);
+  assert.match(
+    answers[HEADING],
+    /^case F: WHOLE SENDING REFUSED \(Codigo\[4104\].*\); AEAT holds nothing\. The test certificate's tax number is a person's, so this teaches nothing about a company$/,
+  );
+  assert.equal(
+    answers[MIXED_NAMES],
+    "case G: ACCEPTED, then ACCEPTED; AEAT holds caseGFirst Correcto and caseGSecond Correcto",
+  );
+  const [first, second] = parseEnvio(
+    exchanges.caseGFirst.request.replaceAll("[identity]", decimalOptions.nif),
+  ).registros.map(({ RegistroAlta }) => RegistroAlta);
+  assert.equal(second.Encadenamiento.RegistroAnterior.Huella, first.Huella);
+});
+
+test("resend-unchanged sends the misspelt name only in the heading, then only inside a record", () => {
+  const { run } = runResendUnchanged();
+  const [right, wrong] = ["Synthetic Issuer", "Synthetic sIsuer"];
+  assert.deepEqual(
+    [...run.stderr.matchAll(/^names: (.*)$/gm)].map((match) => JSON.parse(match[1])).slice(-5),
+    [
+      [right, right],
+      [wrong, right],
+      [right, wrong, right],
+      [right, right],
+      [right, right],
+    ],
+  );
+});
+
+test("resend-unchanged prints the misspelt name as such, and only where it was sent", () => {
+  const { exchanges, answers } = runResendUnchanged([
+    { ref: "FReceipt", fault: "Codigo[4104].NOMBRE_RAZON: Synthetic sIsuer" },
+  ]);
+  const printedNames = (stage) =>
+    [...exchanges[stage].request.matchAll(/<sf:NombreRazon(?:Emisor)?>(\[[^<]*identity\])</g)].map(
+      (match) => match[1],
+    );
+  const [right, wrong] = ["[identity]", "[misspelt identity]"];
+  assert.deepEqual(printedNames("caseFReceipt").slice(0, 2), [wrong, right]);
+  assert.equal(printedNames("caseGFirst")[0], right);
+  assert.equal(printedNames("caseGFirst").filter((name) => name === wrong).length, 1);
+  assert.match(answers[HEADING], /4104\]\.NOMBRE_RAZON: \[misspelt identity\]/);
+  for (const [stage, exchange] of Object.entries(exchanges)) {
+    if (["caseFReceipt", "caseGFirst"].includes(stage)) continue;
+    assert.equal(JSON.stringify(exchange).includes(wrong), false, stage);
+  }
+});
+
+test("resend-unchanged hides any tax number in AEAT's reply, and nothing else", () => {
+  const plain = runResendUnchanged();
+  assert.equal(plain.run.stdout.includes("[NIF]"), false);
+  const { run, results, exchanges, answers } = runResendUnchanged([
+    { ref: "FReceipt", fault: "Codigo[4112].Titular: 98765432M, IDCES-98765432M, ESX0000000T" },
+    { ref: "DInvoice", from: "invented refusal", to: "invented refusal\nX0000000T" },
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.match(
+    answers[HEADING],
+    /^case F: WHOLE SENDING REFUSED \(Codigo\[4112\]\.Titular: \[NIF\], IDCES-\[NIF\], \[NIF\]\)/,
+  );
+  assert.equal(run.stdout.includes("X0000000T"), false);
+  assert.equal(exchanges.caseFReceipt.reply.includes("98765432M"), false);
+  assert.match(exchanges.caseHReceipt.request, />98765432M</);
+  assert.match(answers[REMAINS], /again REFUSED \(1239 invented refusal\n\[NIF\]\)$/);
+  assert.equal(
+    exchanges.caseDInvoice.reply.replace("\n[NIF]", ""),
+    plain.exchanges.caseDInvoice.reply,
+  );
+  assert.equal(results.caseDInvoice.HuellaEnviada, plain.results.caseDInvoice.HuellaEnviada);
+});
+
+test("resend-unchanged prints the answers of cases a to e before it waits for midnight", () => {
+  const { run, answers } = runResendUnchanged();
+  const lines = run.stdout.split("\n");
+  const provisional = lines.flatMap((line, at) =>
+    line.startsWith("AEAT resend-unchanged PROVISIONAL ") ? [at] : [],
+  );
+  const at = (stage) => lines.findIndex((line) => line.includes(` ${stage} result: `));
+  assert.ok(provisional[0] > at("caseELate") && provisional.at(-1) < at("caseALateAgain"));
+  const early = provisional.map((each) => lines[each]);
+  assert.deepEqual(
+    early.map((line) => /before midnight: (.*?): "/.exec(line)[1]),
+    [GONE, REMAINS, ARRIVES_LATE],
+  );
+  assert.match(
+    early[0],
+    /case A \(gives no answer\): first REFUSED \(1112 .*\); again not reached \| case B: first REFUSED \(3002 .*\); again ACCEPTED/,
+  );
+  assert.equal(Object.keys(answers).length, 6);
+  assert.equal(run.stdout.match(/^AEAT resend-unchanged RESULT /gm).length, 6);
+});
+
+for (const start of ["2026-12-28T17:59:00Z", "2026-12-28T21:31:00Z", "2026-12-28T23:30:00Z"]) {
+  test(`resend-unchanged sends nothing when case a starts at ${start}`, () => {
+    const { run } = runResendUnchanged([], { start });
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /Nothing was sent: .* between 19:00 and 22:30 Madrid time/);
+    assert.equal(run.stdout, "");
+  });
+}
+
+test("resend-unchanged can run one case at any hour, and refuses a name it does not know", () => {
+  const one = runResendUnchanged([], { cases: "e", start: "2026-12-28T10:00:00Z" });
+  assert.equal(one.run.status, 0, one.run.stderr + one.run.stdout);
+  assert.deepEqual(Object.keys(one.answers), [ARRIVES_LATE]);
+  const unknown = runResendUnchanged([], { cases: "i" });
+  assert.equal(unknown.run.status, 1);
+  assert.match(
+    unknown.run.stderr,
+    /Unknown resend-unchanged cases i: use all, a, b, c, d, e, f, g or h/,
+  );
+  const workflow = readFileSync(".github/workflows/live-aeat.yml", "utf8");
+  assert.match(workflow, /^ {10}- resend-unchanged$/m);
+  assert.match(workflow, /^ {6}cases:\n(?: {8}.*\n)*(?: {10}- .*\n)* {10}- g\n {10}- h\n/m);
 });
 
 async function runFourBehaviourProbe(
