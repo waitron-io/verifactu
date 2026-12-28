@@ -5617,6 +5617,9 @@ test("resend-unchanged sends its twenty-one requests in order, each second sendi
       ["caseHReceipt", "29-12-2026", "first"],
     ],
   );
+  // The late receipt is not built until the opening one's wait is over.
+  const seconds = (stage) => Date.parse(records[stage].FechaHoraHusoGenRegistro) / 1000;
+  assert.ok(seconds("caseELate") - seconds("caseEOpening") >= 40);
   assert.equal(records.caseBCorrection.Subsanacion, "S");
   assert.equal(records.caseBCorrection.RechazoPrevio, undefined);
   assert.equal(records.caseCCancellation.SinRegistroPrevio, undefined);

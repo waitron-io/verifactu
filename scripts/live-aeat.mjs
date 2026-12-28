@@ -5416,7 +5416,7 @@ function assertUnchangedResendStart(letters, now) {
   }
 }
 
-function unchangedResendRecords(letter, options, now) {
+function unchangedResendRecords(letter, options, now, opening) {
   const prefix = `CI-RU-${options.runId}-${letter.toUpperCase()}`;
   const base = buildTestRecord({ ...options, now });
   if (letter === "h") Object.assign(base.SistemaInformatico, INVENTED_PRODUCER);
@@ -5437,7 +5437,9 @@ function unchangedResendRecords(letter, options, now) {
       },
     );
   if (letter === "a" || letter === "e") {
-    const opening = build("Opening", 1);
+    // The rest is built after the opening receipt's wait: AEAT warns (2004) about a record over 240
+    // seconds old, and the late one is sent last.
+    if (!opening) return { opening: build("Opening", 1) };
     // Generated within AEAT's 240 seconds of its second sending, so no 2004 hides another answer.
     const dated = letter === "a" && {
       issueDate: madridDayFrom(now, 1),
@@ -5642,6 +5644,15 @@ async function submitUnchangedResendProbe(
         await waitForNextSubmission(Math.max(0, Math.ceil((resendAt - Date.now()) / 1000)));
       }
       records[letter] ??= unchangedResendRecords(letter.toLowerCase(), options, new Date());
+      if (!recordOf(again ?? stage)) {
+        const { opening } = records[letter];
+        records[letter] = unchangedResendRecords(
+          letter.toLowerCase(),
+          options,
+          new Date(),
+          opening,
+        );
+      }
       const record = recordOf(again ?? stage);
       const sending = step.with ? [record, recordOf(step.with)] : [record];
       const evidence = await submitSuccessorStages(
