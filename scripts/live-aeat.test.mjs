@@ -4922,7 +4922,7 @@ test("difference-date-2-lookup refuses a run id without its date", () => {
   assert.deepEqual(requests, []);
 });
 
-function runSecondCancellation(spoiled = []) {
+function runSpoiledMode(mode, spoiled, cases = "") {
   const target = new URL("./live-aeat.mjs", import.meta.url).href;
   const preload = `
     import assert from "node:assert/strict";
@@ -4951,15 +4951,22 @@ function runSecondCancellation(spoiled = []) {
       req.end = (body) => {
         Promise.resolve().then(async () => {
           fake.setServerNow(new RealDate(clock));
-          let xml = await (await fake.fetch(url, { method: "POST", body })).text();
+          const down = spoiled.find(
+            ({ ref, lookups, pages }) =>
+              pages && body.includes(lookups ? "ConsultaFactuSistemaFacturacion" : "-" + ref + "</sf:RefExterna>"),
+          );
+          if (down) down.pages--;
+          let xml = down
+            ? "<html><body>Not Found</body></html>"
+            : await (await fake.fetch(url, { method: "POST", body })).text();
           for (const { ref, from, to } of spoiled) {
-            if (body.includes("-" + ref + "</sf:RefExterna>")) {
+            if (from && body.includes("-" + ref + "</sf:RefExterna>")) {
               assert.ok(xml.includes(from));
               xml = xml.replaceAll(from, to);
             }
           }
           const incoming = new EventEmitter();
-          incoming.statusCode = 200;
+          incoming.statusCode = down ? 404 : 200;
           callback(incoming);
           incoming.emit("data", Buffer.from(xml));
           incoming.emit("end");
@@ -4968,7 +4975,7 @@ function runSecondCancellation(spoiled = []) {
       return req;
     };
     syncBuiltinESMExports();
-    process.argv = [process.execPath, fileURLToPath(${JSON.stringify(target)}), "second-cancellation"];
+    process.argv = [process.execPath, fileURLToPath(${JSON.stringify(target)}), ${JSON.stringify(mode)}, ${JSON.stringify(cases)}];
     await import(${JSON.stringify(target)});
   `;
   const run = spawnSync(process.execPath, ["--input-type=module", "--eval", preload], {
@@ -4999,7 +5006,7 @@ function runSecondCancellation(spoiled = []) {
   }
   const printed = (kind) =>
     Object.fromEntries(
-      [...run.stdout.matchAll(/^AEAT second-cancellation (case\w+) (\w+): (.*)$/gm)]
+      [...run.stdout.matchAll(/^AEAT [\w-]+ (case\w+) (\w+): (.*)$/gm)]
         .filter((match) => match[2] === kind)
         .map((match) => [match[1], JSON.parse(match[3])]),
     );
@@ -5010,6 +5017,8 @@ function runSecondCancellation(spoiled = []) {
     lookups: printed("lookup"),
   };
 }
+
+const runSecondCancellation = (spoiled = []) => runSpoiledMode("second-cancellation", spoiled);
 
 const refusedCancellation = (ref, code, duplicate = "") => [
   { ref, from: "<sfR:EstadoEnvio>Correcto<", to: "<sfR:EstadoEnvio>Incorrecto<" },
@@ -5133,6 +5142,173 @@ test("second-cancellation fails when the second cancellation's answer is unclear
   ]);
   assert.equal(run.status, 1, run.stderr + run.stdout);
   assert.equal(Object.keys(results).at(-1), "caseKSecondCancellation");
+});
+
+const RESEND_REFUSED_STAGES = [
+  "caseAReceipt",
+  "caseACorrection",
+  "caseALater",
+  "caseAResend",
+  "caseBReceipt",
+  "caseBResend",
+  "caseCInvoice",
+  "caseDInvoice",
+];
+
+test("resend-refused sends the four cases, each resend a new record for the same invoice", () => {
+  const { run, results, exchanges, lookups } = runSpoiledMode("resend-refused", []);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const records = Object.fromEntries(
+    Object.entries(exchanges).map(([stage, { request }]) => [
+      stage,
+      parseEnvio(request.replaceAll("[identity]", decimalOptions.nif)).registros[0].RegistroAlta,
+    ]),
+  );
+  assert.deepEqual(
+    Object.entries(records).map(([stage, record]) => [
+      stage,
+      `${record.TipoFactura} ${record.ImporteTotal}`,
+      record.IDFactura.NumSerieFactura,
+      `${record.Subsanacion}/${record.RechazoPrevio}`,
+      Object.keys(records).find(
+        (each) => records[each].Huella === record.Encadenamiento.RegistroAnterior?.Huella,
+      ) ?? "first",
+    ]),
+    [
+      ["caseAReceipt", "F2 42.00", "CI-RR/20261228/1-A1", "undefined/undefined", "first"],
+      ["caseACorrection", "R5 -42.00", "CI-RR/20261228/1-A2", "undefined/S", "caseAReceipt"],
+      ["caseALater", "F2 42.00", "CI-RR/20261228/1-A3", "undefined/undefined", "caseACorrection"],
+      ["caseAResend", "R5 -42.00", "CI-RR/20261228/1-A2", "S/X", "caseALater"],
+      ["caseBReceipt", "F2 42.00", "CI-RR/20261228/1-B1", "undefined/undefined", "first"],
+      ["caseBResend", "F2 42.00", "CI-RR/20261228/1-B1", "S/X", "caseBReceipt"],
+      ["caseCInvoice", "F1 42.00", "CI-RR/20261228/1-C1", "undefined/undefined", "first"],
+      ["caseDInvoice", "F1 42.00", "CI-RR/20261228/1-D1", "undefined/undefined", "first"],
+    ],
+  );
+  const unchanged = (record) => ({
+    ...record,
+    Subsanacion: undefined,
+    RechazoPrevio: undefined,
+    RefExterna: undefined,
+    Encadenamiento: undefined,
+    FechaHoraHusoGenRegistro: undefined,
+    Huella: undefined,
+  });
+  assert.deepEqual(unchanged(records.caseAResend), unchanged(records.caseACorrection));
+  assert.deepEqual(unchanged(records.caseBResend), unchanged(records.caseBReceipt));
+  assert.deepEqual(records.caseCInvoice.Destinatarios.IDDestinatario, [
+    { NombreRazon: "Invented Customer", NIF: "98765432M" },
+  ]);
+  assert.deepEqual(records.caseDInvoice.Destinatarios.IDDestinatario, [
+    {
+      NombreRazon: "Invented Customer",
+      IDOtro: { CodigoPais: "DE", IDType: "02", ID: "DE987654328" },
+    },
+  ]);
+  assert.deepEqual(
+    Object.values(results).map(({ case: letter, EstadoRegistro, CodigoErrorRegistro }) =>
+      [letter, EstadoRegistro, CodigoErrorRegistro].join(" ").trim(),
+    ),
+    [
+      "A Correcto",
+      "A Incorrecto 1161",
+      "A Correcto",
+      "A Correcto",
+      "B Correcto",
+      "B Incorrecto 3000",
+      "C Correcto",
+      "D Correcto",
+    ],
+  );
+  assert.equal(results.caseBResend.RegistroDuplicado.EstadoRegistroDuplicado, "Correcta");
+  assert.deepEqual(
+    Object.entries(lookups).map(([stage, entry]) => [
+      stage,
+      entry.RegistrosEncontrados,
+      entry.Huella,
+    ]),
+    [
+      ["caseAReceipt", 1, records.caseAReceipt.Huella],
+      ["caseAResend", 1, records.caseAResend.Huella],
+      ["caseBReceipt", 1, records.caseBReceipt.Huella],
+    ],
+  );
+});
+
+test("resend-refused sends the same record once more after a web page, then carries on", () => {
+  const { run, results } = runSpoiledMode("resend-refused", [{ ref: "ACorrection", pages: 1 }]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  const tries = [...run.stdout.matchAll(/^AEAT resend-refused caseACorrection (\w+): (.*)$/gm)].map(
+    (match) => [match[1], JSON.parse(match[2])],
+  );
+  assert.deepEqual(
+    tries.map(([kind]) => kind),
+    ["result", "exchange", "result", "exchange"],
+  );
+  assert.match(tries[0][1].transportError, /HTTP 404/);
+  assert.equal(tries[1][1].reply, "<html><body>Not Found</body></html>");
+  assert.equal(tries[1][1].request, tries[3][1].request);
+  assert.deepEqual([tries[0][1].attempt, tries[2][1].attempt], [1, 2]);
+  assert.equal(tries[2][1].CodigoErrorRegistro, 1161);
+  assert.deepEqual(Object.keys(results), RESEND_REFUSED_STAGES);
+});
+
+test("resend-refused still sends the other cases when one gets no answer, and exits 1", () => {
+  const { run, results } = runSpoiledMode("resend-refused", [{ ref: "ACorrection", pages: 2 }]);
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.deepEqual(
+    Object.keys(results),
+    RESEND_REFUSED_STAGES.filter((stage) => !["caseALater", "caseAResend"].includes(stage)),
+  );
+  assert.match(run.stdout, /^AEAT resend-refused complete: \{"withoutAnswer":\["A"\]\}$/m);
+});
+
+for (const [pages, status, withoutAnswer] of [
+  [1, 0, []],
+  [6, 1, ["A", "B"]],
+]) {
+  test(`resend-refused exits ${status} when ${pages} of its lookups get a web page`, () => {
+    const { run, results, lookups } = runSpoiledMode("resend-refused", [
+      { ref: "AReceipt", pages: 1 },
+      { lookups: true, pages },
+    ]);
+    assert.equal(run.status, status, run.stderr + run.stdout);
+    assert.deepEqual(Object.keys(results), RESEND_REFUSED_STAGES);
+    assert.deepEqual(Object.keys(lookups), ["caseAReceipt", "caseAResend", "caseBReceipt"]);
+    assert.ok(run.stdout.includes(`complete: ${JSON.stringify({ withoutAnswer })}`));
+  });
+}
+
+test("resend-refused exits 1 when a reply gives no state, after sending the other cases", () => {
+  const { run, results } = runSpoiledMode("resend-refused", [
+    { ref: "CInvoice", from: "<sfR:EstadoRegistro>Correcto</sfR:EstadoRegistro>", to: "" },
+  ]);
+  assert.equal(run.status, 1, run.stderr + run.stdout);
+  assert.equal(results.caseDInvoice.EstadoRegistro, "Correcto");
+  assert.match(run.stdout, /"withoutAnswer":\["C"\]/);
+});
+
+test("resend-refused carries on after unexpected refusals and exits 0", () => {
+  const { run, results } = runSpoiledMode("resend-refused", [
+    ...refusedCancellation("AReceipt", 1100),
+    ...refusedCancellation("DInvoice", 1121),
+  ]);
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.deepEqual(Object.keys(results), RESEND_REFUSED_STAGES);
+  assert.equal(results.caseDInvoice.CodigoErrorRegistro, 1121);
+  assert.equal(results.caseDInvoice.DescripcionErrorRegistro, "invented refusal");
+});
+
+test("resend-refused can run one case, and refuses a name it does not know", () => {
+  const one = runSpoiledMode("resend-refused", [], "b");
+  assert.equal(one.run.status, 0, one.run.stderr + one.run.stdout);
+  assert.deepEqual(Object.keys(one.results), ["caseBReceipt", "caseBResend"]);
+  const unknown = runSpoiledMode("resend-refused", [], "part-a");
+  assert.equal(unknown.run.status, 1);
+  assert.match(unknown.run.stderr, /Unknown resend-refused cases part-a/);
+  const workflow = readFileSync(".github/workflows/live-aeat.yml", "utf8");
+  assert.match(workflow, /^ {10}- resend-refused$/m);
+  assert.match(workflow, /^ {6}cases:\n(?: {8}.*\n)*(?: {10}- [abcd]\n){4}/m);
 });
 
 async function runFourBehaviourProbe(
