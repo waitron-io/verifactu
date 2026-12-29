@@ -68,6 +68,8 @@ import {
   formatDateTime,
   parseEnvio,
   serializeEnvio,
+  SOAP_ENDPOINTS,
+  SOAP_ENDPOINTS_SELLO,
   validate,
 } from "../dist/index.js";
 import { createFakeAeat } from "../dist/testing/fake-aeat.js";
@@ -5850,6 +5852,316 @@ test("resend-unchanged can run one case at any hour, and refuses a name it does 
   const workflow = readFileSync(".github/workflows/live-aeat.yml", "utf8");
   assert.match(workflow, /^ {10}- resend-unchanged$/m);
   assert.match(workflow, /^ {6}cases:\n(?: {8}.*\n)*(?: {10}- .*\n)* {10}- g\n {10}- h\n/m);
+});
+
+const NAME_CHECK_NAME = "Compañía Eléctrica Sintética, S.L.";
+const NAME_CHECK_DIFFERENT = "COMPAÑIA ELECTRICA SINTETICA, SL";
+const NAME_CHECK_ADDRESS =
+  "https://prewww1.aeat.es/wlpl/TIKE-CONT/ws/SistemaFacturacion/VerifactuSOAP";
+const soapRefusal = (text) => ({
+  status: 200,
+  body: `<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"><env:Body><env:Fault><faultcode>env:Client</faultcode><faultstring>${text}</faultstring></env:Fault></env:Body></env:Envelope>`,
+});
+const NOT_IDENTIFIED =
+  "Codigo[4104].Error en la cabecera: el valor del campo NIF del bloque ObligadoEmision no está identificado.";
+const nameRefused = soapRefusal(
+  `${NOT_IDENTIFIED} NIF:${decimalOptions.nif}. NOMBRE_RAZON:INVENTED COMPANY FOR TESTING SL.`,
+);
+const otherNameRefused = soapRefusal(
+  `${NOT_IDENTIFIED} ${NAME_CHECK_DIFFERENT}, COMPANIA ELECTRICA SINTETICA, S.L., ${NAME_CHECK_NAME.toUpperCase()}, ${decimalOptions.nif.toLowerCase()} y B12345674`,
+);
+
+// Each answer is "accept", an error to raise, or a scripted reply. A request too many is accepted.
+function runNameCheckMode(answers, { name = NAME_CHECK_NAME, attempt } = {}) {
+  const target = new URL("./live-aeat.mjs", import.meta.url).href;
+  const preload = `
+    import https from "node:https";
+    import { writeSync } from "node:fs";
+    import { syncBuiltinESMExports } from "node:module";
+    import { EventEmitter } from "node:events";
+    import { fileURLToPath } from "node:url";
+    import { createFakeAeat } from ${JSON.stringify(new URL("../dist/testing/fake-aeat.js", import.meta.url).href)};
+    const answers = ${JSON.stringify(answers)};
+    const RealDate = Date;
+    const clock = RealDate.parse("2026-12-31T23:30:00Z");
+    globalThis.Date = class extends RealDate {
+      constructor(...args) { super(...(args.length ? args : [clock])); }
+      static now() { return clock; }
+    };
+    const fake = createFakeAeat({ serverNow: new RealDate(clock) });
+    https.request = (url, options, callback) => {
+      const req = new EventEmitter();
+      req.destroy = (error) => req.emit("error", error);
+      req.end = (body) => {
+        writeSync(3, JSON.stringify({ url, body }) + "\\n");
+        const answer = answers.shift() ?? "accept";
+        Promise.resolve().then(async () => {
+          if (answer.timeout) return req.emit("timeout");
+          if (answer.error) throw new Error(answer.error);
+          const reply = answer === "accept"
+            ? { status: 200, body: await (await fake.fetch(url, { method: "POST", body })).text() }
+            : answer;
+          const incoming = new EventEmitter();
+          incoming.statusCode = reply.status;
+          callback(incoming);
+          incoming.emit("data", Buffer.from(reply.body));
+          incoming.emit("end");
+        }).catch((error) => req.emit("error", error));
+      };
+      return req;
+    };
+    syncBuiltinESMExports();
+    process.argv = [process.execPath, fileURLToPath(${JSON.stringify(target)}), "name-check", "all"];
+    await import(${JSON.stringify(target)});
+  `;
+  const run = spawnSync(process.execPath, ["--input-type=module", "--eval", preload], {
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe", "pipe"],
+    env: {
+      PATH: process.env.PATH,
+      AEAT_TEST_NIF: decimalOptions.nif,
+      AEAT_TEST_NAME: name,
+      AEAT_TEST_CERT_KIND: "personal",
+      AEAT_TEST_P12_BASE64: Buffer.from("synthetic").toString("base64"),
+      AEAT_TEST_P12_PASSWORD: "synthetic-passphrase",
+      ...(attempt && { GITHUB_RUN_ATTEMPT: attempt }),
+    },
+  });
+  assert.equal(run.error, undefined);
+  const output = run.stdout + run.stderr;
+  const plain = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toUpperCase();
+  for (const secret of [decimalOptions.nif, name, "ELECTRICA SINTETICA", "synthetic-passphrase"])
+    assert.equal(plain(output).includes(plain(secret)), false, output);
+  assert.doesNotMatch(output, /<[^>]*>/);
+  const sent = run.output[3]
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  assert.ok(sent.length <= 3);
+  for (const { url } of sent) assert.equal(url, NAME_CHECK_ADDRESS);
+  return {
+    status: run.status,
+    bodies: sent.map(({ body }) => body),
+    names: sent.map(({ body }) => body.match(/<sf:NombreRazon>([^<]*)</)[1]),
+    lines: run.stdout.trimEnd().split("\n"),
+    output,
+  };
+}
+
+const SHOWN_REFUSAL = `REFUSED, code 4104: "Error en la cabecera: el valor del campo NIF del bloque ObligadoEmision no está identificado. NIF:[tax ID]. NOMBRE_RAZON:[name]"`;
+
+test("name-check asks a third question when only the wrong name is refused for its name", () => {
+  const { status, bodies, names, lines, output } = runNameCheckMode([
+    "accept",
+    nameRefused,
+    "accept",
+  ]);
+  assert.equal(status, 0, output);
+  assert.deepEqual(names, [
+    NAME_CHECK_NAME,
+    "Invented Company For Testing SL",
+    NAME_CHECK_DIFFERENT,
+  ]);
+  assert.deepEqual(lines, [
+    `AEAT name-check address: ${NAME_CHECK_ADDRESS}`,
+    "AEAT name-check right name: ACCEPTED",
+    `AEAT name-check wrong name: ${SHOWN_REFUSAL}`,
+    "AEAT name-check right name written differently (changed: letter case, accents, company form): ACCEPTED",
+    `AEAT name-check CONCLUSION: AEAT notices a wrong name: ${SHOWN_REFUSAL}. It accepts the right name written differently.`,
+  ]);
+  // The same question as Waitron's certificate check: Madrid's month and no other filter.
+  bodies.forEach((body, index) => {
+    assert.match(body, new RegExp(`<sf:NIF>${decimalOptions.nif}</sf:NIF>`));
+    assert.match(
+      body.replace(/>\s+</g, "><"),
+      /<sfLRC:FiltroConsulta><sfLRC:PeriodoImputacion><sf:Ejercicio>2027<\/sf:Ejercicio><sf:Periodo>01<\/sf:Periodo><\/sfLRC:PeriodoImputacion><\/sfLRC:FiltroConsulta>/,
+    );
+    assert.equal(body, bodies[0].replace(NAME_CHECK_NAME, names[index]));
+  });
+});
+
+test("name-check says what stays unknown when the third question is refused too", () => {
+  const { status, names, lines, output } = runNameCheckMode([
+    "accept",
+    nameRefused,
+    otherNameRefused,
+  ]);
+  assert.equal(status, 0, output);
+  assert.equal(names.length, 3);
+  assert.match(
+    lines[3],
+    /REFUSED, code 4104: ".*identificado\. \[name\], \[name\], \[name\], \[tax ID\] y \[tax ID\]"$/,
+  );
+  assert.match(
+    lines.at(-1),
+    /^AEAT name-check CONCLUSION: AEAT notices a wrong name: .* It also refuses the right name written differently, .*: which of the differences matters \(letter case, accents, company form\) stays unknown\.$/,
+  );
+});
+
+test("name-check asks two questions when both names are answered alike", () => {
+  const accepted = runNameCheckMode(["accept", "accept"]);
+  assert.equal(accepted.status, 0, accepted.output);
+  assert.equal(accepted.names.length, 2);
+  assert.equal(
+    accepted.lines.at(-1),
+    "AEAT name-check CONCLUSION: AEAT accepted both names: this question cannot tell a wrong name.",
+  );
+  const refused = runNameCheckMode([nameRefused, nameRefused]);
+  assert.equal(refused.status, 0, refused.output);
+  assert.equal(refused.names.length, 2);
+  assert.match(
+    refused.lines.at(-1),
+    /CONCLUSION: AEAT refused both names alike, .*: this question cannot tell a wrong name\. The right name was refused too, so read why\.$/,
+  );
+});
+
+test("name-check does not answer when only the right name is refused", () => {
+  const { status, names, lines } = runNameCheckMode([nameRefused, "accept"]);
+  assert.equal(status, 1);
+  assert.equal(names.length, 2);
+  assert.match(lines.at(-1), /CONCLUSION: NOT ANSWERED: AEAT refused the right name/);
+});
+
+for (const [title, answer, shown] of [
+  [
+    "a code that is not about the name",
+    soapRefusal("Codigo[3501].Error técnico de base de datos."),
+    'REFUSED, code 3501: "Error técnico de base de datos."',
+  ],
+  [
+    "a code about another party's number",
+    soapRefusal("Codigo[4105].El NIF del bloque Representante no está identificado."),
+    'REFUSED, code 4105: "El NIF del bloque Representante no está identificado."',
+  ],
+  [
+    "one of the codes with other words",
+    soapRefusal("Codigo[4104].Otra cosa."),
+    'REFUSED, code 4104: "Otra cosa."',
+  ],
+  ["a fault without a code", soapRefusal("Error interno"), 'REFUSED, no code: "Error interno"'],
+]) {
+  test(`name-check sends no third question after ${title}`, () => {
+    const { status, names, lines } = runNameCheckMode(["accept", answer]);
+    assert.equal(status, 1);
+    assert.equal(names.length, 2);
+    assert.equal(lines[2], `AEAT name-check wrong name: ${shown}`);
+    assert.match(lines.at(-1), /CONCLUSION: NOT ANSWERED: .*, but not for its name/);
+  });
+}
+
+for (const [title, answer, shown] of [
+  ["the connection fails", { error: "read ECONNRESET" }, "read ECONNRESET"],
+  ["the request times out", { timeout: true }, "AEAT request timed out"],
+  [
+    "a web page arrives with HTTP 404",
+    { status: 404, body: `<p>${NAME_CHECK_NAME}</p>` },
+    "HTTP 404 without a SOAP answer",
+  ],
+  [
+    "a web page arrives with HTTP 200",
+    { status: 200, body: `<html><body>${NAME_CHECK_NAME}</body></html>` },
+    "the reply does not answer the question",
+  ],
+]) {
+  for (const position of [0, 1, 2]) {
+    test(`name-check stops at once when ${title} at question ${position + 1}`, () => {
+      const answers = ["accept", nameRefused].slice(0, position);
+      const { status, names, lines } = runNameCheckMode([...answers, answer]);
+      assert.equal(status, 1);
+      assert.equal(names.length, position + 1);
+      assert.ok(lines.at(-2).endsWith(`: NO ANSWER (${shown})`), lines.at(-2));
+      assert.match(
+        lines.at(-1),
+        position === 2
+          ? /CONCLUSION: AEAT notices a wrong name: .* The third question got no answer\.$/
+          : /CONCLUSION: NOT ANSWERED: a request got no answer, so nothing more was sent\.$/,
+      );
+    });
+  }
+}
+
+test("name-check refuses any address but the test service's, and sends nothing", async () => {
+  for (const endpoint of [
+    SOAP_ENDPOINTS.production,
+    SOAP_ENDPOINTS_SELLO.production,
+    NAME_CHECK_ADDRESS.replace("https:", "http:"),
+    NAME_CHECK_ADDRESS.replace("aeat.es", "aeat.es.example"),
+  ]) {
+    const printed = [];
+    let requests = 0;
+    await assert.rejects(
+      live.runNameCheck({
+        endpoint,
+        nif: decimalOptions.nif,
+        name: NAME_CHECK_NAME,
+        now: decimalOptions.now,
+        fetch: async () => {
+          requests++;
+          return new Response("");
+        },
+        print: (line) => printed.push(line),
+      }),
+      /not AEAT's test service/,
+    );
+    assert.equal(requests, 0);
+    assert.deepEqual(printed, [`address: ${endpoint}`]);
+  }
+});
+
+test("name-check writes the name differently, and says which differences it could make", () => {
+  for (const [name, text, changed] of [
+    ["Sintética SL", "SINTETICA S.L.", ["letter case", "accents", "company form"]],
+    ["MUÑOZ GARCÍA S.A.", "muñoz garcia sa", ["letter case", "accents", "company form"]],
+    ["SYNTHETIC, S. L. U.", "synthetic, slu", ["letter case", "company form"]],
+    ["Ana Falsa", "ANA FALSA", ["letter case"]],
+    ["Tesla", "TESLA", ["letter case"]],
+  ])
+    assert.deepEqual(live.writtenDifferently(name), { text, changed });
+  const { lines } = runNameCheckMode(["accept", nameRefused], { name: "Eléctrica Sintética" });
+  assert.match(lines[3], /\(changed: letter case, accents; nothing to change: company form\): /);
+});
+
+test("name-check sends nothing when GitHub runs it again", () => {
+  const again = runNameCheckMode([], { attempt: "2" });
+  assert.equal(again.status, 1);
+  assert.deepEqual(again.names, []);
+  assert.match(again.output, /This run was already tried once, so nothing was sent/);
+  const first = runNameCheckMode([], { attempt: "1" });
+  assert.equal(first.status, 0, first.output);
+  assert.equal(first.names.length, 2);
+});
+
+test("name-check withholds AEAT's words when they still repeat a word of the name", () => {
+  for (const [echo, name] of [
+    ["SINTETICA COMPANIA ELECTRICA", NAME_CHECK_NAME],
+    ["consta eléctrica", NAME_CHECK_NAME],
+    ["Falsa Ana", "Ana Falsa"],
+  ]) {
+    const { status, names, lines, output } = runNameCheckMode(
+      ["accept", soapRefusal(`${NOT_IDENTIFIED} ${echo}`), "accept"],
+      { name },
+    );
+    assert.equal(status, 0, output);
+    assert.equal(names.length, 3);
+    assert.equal(
+      lines[2],
+      'AEAT name-check wrong name: REFUSED, code 4104: "[words withheld: they repeat the name]"',
+    );
+    assert.doesNotMatch(output, /sint[eé]tica|el[eé]ctrica|falsa/i);
+  }
+});
+
+test("name-check decides on AEAT's words even when it withholds them", () => {
+  const { names, lines } = runNameCheckMode(["accept", nameRefused, "accept"], {
+    name: "Cabecera Sintética SL",
+  });
+  assert.equal(names.length, 3);
+  assert.match(lines[2], /code 4104: "\[words withheld: they repeat the name\]"$/);
+});
+
+test("name-check is offered by the workflow", () => {
+  assert.match(readFileSync(".github/workflows/live-aeat.yml", "utf8"), /^ {10}- name-check$/m);
 });
 
 async function runFourBehaviourProbe(
