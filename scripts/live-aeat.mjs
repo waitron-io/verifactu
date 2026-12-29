@@ -18,6 +18,9 @@ import { hasValidNifControl } from "../dist/nif.js";
 
 const MIXED_REGIME_EXCLUSIONS = new Set(["03", "05", "06", "08", "09"]);
 
+// AEAT may name the certificate's holder, who need not be a configured party.
+const SPANISH_TAX_NUMBER = /(?<![0-9A-Z])(?:ES)?(?:\d{8}[A-Z]|[A-Z]\d{7}[0-9A-Z])(?![0-9A-Z])/gi;
+
 function required(name, env = process.env) {
   const value = env[name];
   if (!value) throw new Error(`Set ${name} before running the AEAT preproduction check`);
@@ -7090,6 +7093,137 @@ export function describeRecipientConsulta(result, record) {
   return `AEAT recipient consulta returned ${result.ResultadoConsulta}; submitted record ${present ? "present" : "absent"}.`;
 }
 
+const NAME_CHECK_ENDPOINTS = [SOAP_ENDPOINTS.preproduction, SOAP_ENDPOINTS_SELLO.preproduction];
+const NAME_CHECK_WRONG_NAME = "Invented Company For Testing SL";
+// In AEAT's list these say that the tax number "no está identificado". The right name was accepted
+// with the same number just before, so only the name can be the cause.
+const NOT_IDENTIFIED_CODES = ["4104", "4107", "1109", "1110"];
+const COMPANY_FORM = /(?<=[\s,])S\.?\s?[LA]\.?(?:\s?U\.?)?$/iu;
+
+const withoutMarks = (text, marks) => text.normalize("NFD").replace(marks, "").normalize("NFC");
+const otherCompanyForm = (name) =>
+  name.trim().replace(COMPANY_FORM, (form) => {
+    const letters = form.replace(/[^\p{L}]/gu, "");
+    return form.includes(".") ? letters : [...letters, ""].join(".");
+  });
+
+export function writtenDifferently(name) {
+  const written = name.trim();
+  // The tilde of ñ and the cedilla of ç stay: without them the name has another letter.
+  const unaccented = withoutMarks(written, /[\u0300-\u0302\u0308]/g);
+  const reformed = otherCompanyForm(unaccented);
+  const text = /\p{Ll}/u.test(reformed) ? reformed.toUpperCase() : reformed.toLowerCase();
+  return {
+    text,
+    changed: [
+      ...(text !== reformed ? ["letter case"] : []),
+      ...(unaccented !== written.normalize("NFC") ? ["accents"] : []),
+      ...(reformed !== unaccented ? ["company form"] : []),
+    ],
+  };
+}
+
+function nameCheckHider(nif, names) {
+  const forms = names
+    .flatMap((name) => [name, otherCompanyForm(name)])
+    .flatMap((name) => [name, writtenDifferently(name).text, withoutMarks(name, /\p{M}/gu)])
+    .flatMap((name) => [name, otherCompanyForm(name)]);
+  const hide = (text, values, label) => JSON.parse(outageFlagEvidenceJson(text, values, label));
+  return (text) =>
+    hide(hide(text, forms, "[name]"), [nif], "[tax ID]")
+      .replace(/(NOMBRE_?RAZON\s*:)[\s\S]*/i, "$1[name]")
+      .replace(SPANISH_TAX_NUMBER, "[tax ID]")
+      .replace(/\s+/g, " ")
+      .trim();
+}
+
+async function askNameCheck(client, header, period, hide) {
+  try {
+    const { ResultadoConsulta } = await client.consultar(header, period);
+    if (["ConDatos", "SinDatos"].includes(ResultadoConsulta))
+      return { kind: "accepted", text: "ACCEPTED" };
+  } catch (error) {
+    if (error.kind === "soap") {
+      const [, code, words] = /^\s*(?:Codigo\[(\d+)\]\.?)?([\s\S]*)$/.exec(error.faultReason ?? "");
+      const shown = hide(words);
+      return {
+        kind: "refused",
+        code,
+        words: shown,
+        text: `REFUSED, ${code ? `code ${code}` : "no code"}: "${shown}"`,
+      };
+    }
+    if (error.kind === "http")
+      return { kind: "none", text: `NO ANSWER (HTTP ${error.status} without a SOAP answer)` };
+    if (error.kind === "network")
+      return { kind: "none", text: `NO ANSWER (${hide(error.message)})` };
+  }
+  return { kind: "none", text: "NO ANSWER (the reply does not answer the question)" };
+}
+
+export async function runNameCheck({ endpoint, nif, name, now, fetch, print }) {
+  print(`address: ${endpoint}`);
+  if (!NAME_CHECK_ENDPOINTS.includes(endpoint))
+    throw new Error("The address is not AEAT's test service, so nothing was sent");
+  const client = createClient({ endpoint, fetch });
+  const { year, month } = madridClock(now);
+  const different = writtenDifferently(name);
+  const hide = nameCheckHider(nif, [name, NAME_CHECK_WRONG_NAME]);
+  const ask = async (label, asked) => {
+    const answer = await askNameCheck(
+      client,
+      issuerConsultaHeader({ NombreRazon: asked, NIF: nif }),
+      { Ejercicio: year, Periodo: month },
+      hide,
+    );
+    print(`${label}: ${answer.text}`);
+    return answer;
+  };
+  const conclude = (text, answered = true) => {
+    print(`CONCLUSION: ${answered ? "" : "NOT ANSWERED: "}${text}`);
+    return answered;
+  };
+  const stopped = () => conclude("a request got no answer, so nothing more was sent.", false);
+
+  const right = await ask("right name", name);
+  if (right.kind === "none") return stopped();
+  const wrong = await ask("wrong name", NAME_CHECK_WRONG_NAME);
+  if (wrong.kind === "none") return stopped();
+  if (right.kind === "accepted" && wrong.kind === "accepted")
+    return conclude("AEAT accepted both names: this question cannot tell a wrong name.");
+  if (right.kind === "refused") {
+    const alike =
+      wrong.kind === "refused" &&
+      right.code === wrong.code &&
+      (right.code !== undefined || right.words === wrong.words);
+    return alike
+      ? conclude(
+          `AEAT refused both names alike, ${right.text}: this question cannot tell a wrong name. The right name was refused too, so read why.`,
+        )
+      : conclude("AEAT refused the right name and answered the wrong one differently.", false);
+  }
+  if (!NOT_IDENTIFIED_CODES.includes(wrong.code) || !/identificad/i.test(wrong.words))
+    return conclude(`the wrong name was ${wrong.text}, but not for its name.`, false);
+
+  const notices = `AEAT notices a wrong name: ${wrong.text}.`;
+  const unchanged = ["letter case", "accents", "company form"].filter(
+    (each) => !different.changed.includes(each),
+  );
+  const third = await ask(
+    `right name written differently (changed: ${different.changed.join(", ")}${unchanged.length > 0 ? `; nothing to change: ${unchanged.join(", ")}` : ""})`,
+    different.text,
+  );
+  if (third.kind === "none") {
+    conclude(`${notices} The third question got no answer.`);
+    return false;
+  }
+  return conclude(
+    third.kind === "accepted"
+      ? `${notices} It accepts the right name written differently.`
+      : `${notices} It also refuses the right name written differently, ${third.text}: which of the differences matters (${different.changed.join(", ")}) stays unknown.`,
+  );
+}
+
 async function main() {
   const mode = process.argv[2] ?? "consult";
   if (
@@ -7143,6 +7277,7 @@ async function main() {
       "resend-refused",
       "replace-refused",
       "resend-unchanged",
+      "name-check",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -7190,6 +7325,19 @@ async function main() {
     );
     assertConsultation(result);
     process.stdout.write(`AEAT preproduction consulta succeeded: ${result.ResultadoConsulta}\n`);
+    return;
+  }
+
+  if (mode === "name-check") {
+    const answered = await runNameCheck({
+      endpoint,
+      nif,
+      name,
+      now,
+      fetch: sendToAeat,
+      print: (line) => process.stdout.write(`AEAT name-check ${line}\n`),
+    });
+    if (!answered) process.exitCode = 1;
     return;
   }
 
@@ -7796,13 +7944,13 @@ async function main() {
     const misspelt = ["f", "g"].some((each) => unchangedCases.includes(each))
       ? [misspeltName(name)]
       : [];
-    // AEAT may name the certificate's holder, who need not be a configured party.
-    const taxNumber = /(?<![0-9A-Z])(?:ES)?(?:\d{8}[A-Z]|[A-Z]\d{7}[0-9A-Z])(?![0-9A-Z])/gi;
     const print = (label, value) => {
       const marked = JSON.parse(outageFlagEvidenceJson(value, misspelt, "[misspelt identity]"));
       const named = JSON.parse(outageFlagEvidenceJson(marked, Object.values(parties)));
       const shown = JSON.stringify(named, (key, each) =>
-        typeof each === "string" && key !== "request" ? each.replace(taxNumber, "[NIF]") : each,
+        typeof each === "string" && key !== "request"
+          ? each.replace(SPANISH_TAX_NUMBER, "[NIF]")
+          : each,
       );
       process.stdout.write(`AEAT ${mode} ${label}: ${shown}\n`);
     };

@@ -58,6 +58,7 @@ on:
           - resend-refused
           - replace-refused
           - resend-unchanged
+          - name-check
         default: consult
         required: true
       cases:
