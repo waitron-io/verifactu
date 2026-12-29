@@ -7123,18 +7123,26 @@ export function writtenDifferently(name) {
   };
 }
 
-function nameCheckHider(nif, names) {
-  const forms = names
+function nameCheckHider(nif, name) {
+  const forms = [name, NAME_CHECK_WRONG_NAME]
     .flatMap((name) => [name, otherCompanyForm(name)])
     .flatMap((name) => [name, writtenDifferently(name).text, withoutMarks(name, /\p{M}/gu)])
     .flatMap((name) => [name, otherCompanyForm(name)]);
   const hide = (text, values, label) => JSON.parse(outageFlagEvidenceJson(text, values, label));
-  return (text) =>
-    hide(hide(text, forms, "[name]"), [nif], "[tax ID]")
+  const plain = (text) => withoutMarks(text, /\p{M}/gu).toUpperCase();
+  const nameWords = plain(name.trim().replace(COMPANY_FORM, ""))
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter((word) => word.length >= 4);
+  return (text) => {
+    const hidden = hide(hide(text, forms, "[name]"), [nif], "[tax ID]")
       .replace(/(NOMBRE_?RAZON\s*:)[\s\S]*/i, "$1[name]")
       .replace(SPANISH_TAX_NUMBER, "[tax ID]")
       .replace(/\s+/g, " ")
       .trim();
+    return nameWords.some((word) => plain(hidden).includes(word))
+      ? "[words withheld: they repeat the name]"
+      : hidden;
+  };
 }
 
 async function askNameCheck(client, header, period, hide) {
@@ -7150,6 +7158,7 @@ async function askNameCheck(client, header, period, hide) {
         kind: "refused",
         code,
         words: shown,
+        forItsName: NOT_IDENTIFIED_CODES.includes(code) && /identificad/i.test(words),
         text: `REFUSED, ${code ? `code ${code}` : "no code"}: "${shown}"`,
       };
     }
@@ -7168,7 +7177,7 @@ export async function runNameCheck({ endpoint, nif, name, now, fetch, print }) {
   const client = createClient({ endpoint, fetch });
   const { year, month } = madridClock(now);
   const different = writtenDifferently(name);
-  const hide = nameCheckHider(nif, [name, NAME_CHECK_WRONG_NAME]);
+  const hide = nameCheckHider(nif, name);
   const ask = async (label, asked) => {
     const answer = await askNameCheck(
       client,
@@ -7202,7 +7211,7 @@ export async function runNameCheck({ endpoint, nif, name, now, fetch, print }) {
         )
       : conclude("AEAT refused the right name and answered the wrong one differently.", false);
   }
-  if (!NOT_IDENTIFIED_CODES.includes(wrong.code) || !/identificad/i.test(wrong.words))
+  if (!wrong.forItsName)
     return conclude(`the wrong name was ${wrong.text}, but not for its name.`, false);
 
   const notices = `AEAT notices a wrong name: ${wrong.text}.`;
@@ -7329,6 +7338,8 @@ async function main() {
   }
 
   if (mode === "name-check") {
+    if ((process.env.GITHUB_RUN_ATTEMPT ?? "1") !== "1")
+      throw new Error("This run was already tried once, so nothing was sent");
     const answered = await runNameCheck({
       endpoint,
       nif,

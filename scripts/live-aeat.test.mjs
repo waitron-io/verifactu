@@ -5872,7 +5872,7 @@ const otherNameRefused = soapRefusal(
 );
 
 // Each answer is "accept", an error to raise, or a scripted reply. A request too many is accepted.
-function runNameCheckMode(answers, { name = NAME_CHECK_NAME } = {}) {
+function runNameCheckMode(answers, { name = NAME_CHECK_NAME, attempt } = {}) {
   const target = new URL("./live-aeat.mjs", import.meta.url).href;
   const preload = `
     import https from "node:https";
@@ -5925,6 +5925,7 @@ function runNameCheckMode(answers, { name = NAME_CHECK_NAME } = {}) {
       AEAT_TEST_CERT_KIND: "personal",
       AEAT_TEST_P12_BASE64: Buffer.from("synthetic").toString("base64"),
       AEAT_TEST_P12_PASSWORD: "synthetic-passphrase",
+      ...(attempt && { GITHUB_RUN_ATTEMPT: attempt }),
     },
   });
   assert.equal(run.error, undefined);
@@ -6119,6 +6120,44 @@ test("name-check writes the name differently, and says which differences it coul
     assert.deepEqual(live.writtenDifferently(name), { text, changed });
   const { lines } = runNameCheckMode(["accept", nameRefused], { name: "Eléctrica Sintética" });
   assert.match(lines[3], /\(changed: letter case, accents; nothing to change: company form\): /);
+});
+
+test("name-check sends nothing when GitHub runs it again", () => {
+  const again = runNameCheckMode([], { attempt: "2" });
+  assert.equal(again.status, 1);
+  assert.deepEqual(again.names, []);
+  assert.match(again.output, /This run was already tried once, so nothing was sent/);
+  const first = runNameCheckMode([], { attempt: "1" });
+  assert.equal(first.status, 0, first.output);
+  assert.equal(first.names.length, 2);
+});
+
+test("name-check withholds AEAT's words when they still repeat a word of the name", () => {
+  for (const [echo, name] of [
+    ["SINTETICA COMPANIA ELECTRICA", NAME_CHECK_NAME],
+    ["consta eléctrica", NAME_CHECK_NAME],
+    ["Falsa Ana", "Ana Falsa"],
+  ]) {
+    const { status, names, lines, output } = runNameCheckMode(
+      ["accept", soapRefusal(`${NOT_IDENTIFIED} ${echo}`), "accept"],
+      { name },
+    );
+    assert.equal(status, 0, output);
+    assert.equal(names.length, 3);
+    assert.equal(
+      lines[2],
+      'AEAT name-check wrong name: REFUSED, code 4104: "[words withheld: they repeat the name]"',
+    );
+    assert.doesNotMatch(output, /sint[eé]tica|el[eé]ctrica|falsa/i);
+  }
+});
+
+test("name-check decides on AEAT's words even when it withholds them", () => {
+  const { names, lines } = runNameCheckMode(["accept", nameRefused, "accept"], {
+    name: "Cabecera Sintética SL",
+  });
+  assert.equal(names.length, 3);
+  assert.match(lines[2], /code 4104: "\[words withheld: they repeat the name\]"$/);
 });
 
 test("name-check is offered by the workflow", () => {
