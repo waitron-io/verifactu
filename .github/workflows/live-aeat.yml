@@ -59,6 +59,7 @@ on:
           - replace-refused
           - resend-unchanged
           - name-check
+          - long-reference
         default: consult
         required: true
       cases:
