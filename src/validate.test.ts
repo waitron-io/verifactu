@@ -5093,7 +5093,9 @@ describe("validate — pins the exact field, message and severity for every Vali
       message: "FechaOperacion must not be after the calendar year following the current year",
       mutate: (r) => {
         r.Desglose[0]!.ClaveRegimen = "14";
-        r.FechaOperacion = "01-01-2028";
+        // The validator reads the current year at the record's own offset, +01:00 here.
+        const currentYear = new Date(Date.now() + 60 * 60_000).getUTCFullYear();
+        r.FechaOperacion = `01-01-${currentYear + 2}`;
       },
     },
     {
