@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { request } from "node:https";
 import { fileURLToPath } from "node:url";
@@ -4371,14 +4372,16 @@ export function buildDecimalVariantTestRecord(options) {
   return { ...record, Huella: computeHuella(record) };
 }
 
-export function buildTextTrimProbeRecords(options) {
-  const variants = [
+export function buildTextTrimProbeRecords(
+  options,
+  references = [
     ["space", " "],
     ["tab", "\t"],
     ["line-feed", "\n"],
     ["nbsp", "\u00a0"],
-  ];
-  return variants.map(([variant, padding]) => {
+  ].map(([variant, padding]) => [variant, `${padding}CI-TRIM-${options.runId}${padding}`]),
+) {
+  return references.map(([variant, RefExterna]) => {
     const built = buildTestRecord(options);
     const record = {
       ...built,
@@ -4386,7 +4389,7 @@ export function buildTextTrimProbeRecords(options) {
         ...built.IDFactura,
         NumSerieFactura: built.IDFactura.NumSerieFactura.replace("CI/", `CI-TRIM-${variant}/`),
       },
-      RefExterna: `${padding}CI-TRIM-${options.runId}${padding}`,
+      RefExterna,
     };
     return { variant, record: { ...record, Huella: computeHuella(record) } };
   });
@@ -6660,8 +6663,19 @@ export async function submitStateTransitionProbe(
   return evidence;
 }
 
-export async function submitTextTrimProbe(client, cabecera, consultaCabecera, probes, year, month) {
-  const submitted = await withLiveStage("text-trim alta submission", () =>
+export async function submitTextTrimProbe(
+  client,
+  cabecera,
+  consultaCabecera,
+  probes,
+  year,
+  month,
+  mode = "text-trim",
+  onUnansweredLookup = (error) => {
+    throw error;
+  },
+) {
+  const submitted = await withLiveStage(`${mode} alta submission`, () =>
     client.submit(
       cabecera,
       probes.map(({ record }) => ({ RegistroAlta: record })),
@@ -6673,10 +6687,14 @@ export async function submitTextTrimProbe(client, cabecera, consultaCabecera, pr
     const line = submitted.RespuestaLinea?.find(
       (entry) => entry.IDFactura.NumSerieFactura === serial,
     );
-    const consulted = await withLiveStage(`text-trim ${variant} issuer consulta`, () =>
-      client.consultar(consultaCabecera, minimalIssuerConsultaFilter(record, year, month)),
-    );
-    assertConsultation(consulted);
+    const consulted = await withLiveStage(`${mode} ${variant} issuer consulta`, async () => {
+      const result = await client.consultar(
+        consultaCabecera,
+        minimalIssuerConsultaFilter(record, year, month),
+      );
+      assertConsultation(result);
+      return result;
+    }).catch(onUnansweredLookup);
     const stored = consulted.registros.find((entry) => entry.IDFactura.NumSerieFactura === serial);
     evidence.push({
       variant,
@@ -6688,6 +6706,7 @@ export async function submitTextTrimProbe(client, cabecera, consultaCabecera, pr
       CodigoErrorRegistro: line?.CodigoErrorRegistro,
       DescripcionErrorRegistro: line?.DescripcionErrorRegistro,
       RefExternaRespuesta: line?.RefExterna,
+      ConsultaSinRespuesta: consulted.unanswered,
       ResultadoConsulta: consulted.ResultadoConsulta,
       EstadoConsultado: stored?.EstadoRegistro,
       RefExternaConsultada: stored?.DatosRegistroFacturacion?.RefExterna,
@@ -6695,6 +6714,28 @@ export async function submitTextTrimProbe(client, cabecera, consultaCabecera, pr
     });
   }
   return evidence;
+}
+
+function longReferenceVerdict(evidence) {
+  const compare = (received) => {
+    if (received === undefined) return "reference missing";
+    return received === evidence.RefExternaEnviada ? "identical" : "different";
+  };
+  const reply =
+    evidence.EstadoRegistro === undefined
+      ? "no line for the record"
+      : compare(evidence.RefExternaRespuesta);
+  let lookup;
+  if (evidence.ConsultaSinRespuesta !== undefined) lookup = "lookup not answered";
+  else if (evidence.EstadoConsultado === undefined) lookup = "record not found";
+  else lookup = compare(evidence.RefExternaConsultada);
+  const accepted = ["Correcto", "AceptadoConErrores"].includes(evidence.EstadoRegistro);
+  return {
+    accepted,
+    reply,
+    lookup,
+    passed: accepted && reply === "identical" && lookup === "identical",
+  };
 }
 
 export async function submitDecimalVariantProbe(
@@ -7287,6 +7328,7 @@ async function main() {
       "replace-refused",
       "resend-unchanged",
       "name-check",
+      "long-reference",
     ].includes(mode)
   ) {
     throw new Error("Unknown AEAT preproduction mode");
@@ -8857,17 +8899,21 @@ async function main() {
     return;
   }
 
-  if (mode === "text-trim") {
-    const probes = buildTextTrimProbeRecords({
-      nif,
-      name,
-      systemNif: required("AEAT_TEST_SYSTEM_NIF"),
-      systemName: required("AEAT_TEST_SYSTEM_NAME"),
-      recipientNif: recipient.NIF,
-      recipientName: recipient.NombreRazon,
-      now,
-      runId,
-    });
+  if (mode === "text-trim" || mode === "long-reference") {
+    const long = mode === "long-reference";
+    const probes = buildTextTrimProbeRecords(
+      {
+        nif,
+        name,
+        systemNif: required("AEAT_TEST_SYSTEM_NIF"),
+        systemName: required("AEAT_TEST_SYSTEM_NAME"),
+        recipientNif: recipient.NIF,
+        recipientName: recipient.NombreRazon,
+        now,
+        runId,
+      },
+      long ? [["LONG", `${randomUUID()}/${randomUUID().slice(15)}`]] : undefined,
+    );
     const evidence = await submitTextTrimProbe(
       client,
       cabecera,
@@ -8875,8 +8921,20 @@ async function main() {
       probes,
       year,
       month,
+      mode,
+      long
+        ? (error) => ({
+            registros: [],
+            unanswered: error.message.replace(/\b[A-Z0-9]{9}\b/g, "[NIF]"),
+          })
+        : undefined,
     );
-    process.stdout.write(`AEAT text-trim response: ${JSON.stringify(evidence)}\n`);
+    process.stdout.write(`AEAT ${mode} response: ${JSON.stringify(evidence)}\n`);
+    if (long) {
+      const verdict = longReferenceVerdict(evidence[0]);
+      process.stdout.write(`AEAT long-reference verdict: ${JSON.stringify(verdict)}\n`);
+      if (!verdict.passed) process.exitCode = 1;
+    }
     return;
   }
 

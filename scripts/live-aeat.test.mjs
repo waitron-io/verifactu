@@ -2456,6 +2456,11 @@ test("text trim probe consults every variant after a partially rejected submissi
   assert.ok(evidence.every(({ ResultadoConsulta }) => ResultadoConsulta === "SinDatos"));
 });
 
+test("the workflow offers the long-reference mode", () => {
+  const workflow = readFileSync(".github/workflows/live-aeat.yml", "utf8");
+  assert.match(workflow, /^ {10}- long-reference$/m);
+});
+
 test("decimal probe submits one-decimal XML and hashes those exact literals with its own serial", () => {
   const probe = buildDecimalVariantTestRecord(decimalOptions);
   const ordinary = buildTestRecord(decimalOptions);
